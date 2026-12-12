@@ -25,6 +25,13 @@ from .channel import Channel, ChannelError
 _LOGGER = logging.getLogger(__name__)
 
 ECHO_TIMEOUT = 3.0
+# After a power change the ASP-200S ignores every mode write for a while. Seen live: after an off,
+# `turn_on` at +5, +15 and +25 s and a preset at +15 s got no echo on local nor after the cloud retry;
+# `turn_on` at +40 s worked, and an off 3 s after a power-on was ignored too. So "on" pressed soon after
+# "off" did nothing. A mode write that is not echoed is sent again every MODE_RETRY_EVERY seconds, in
+# the background, for up to MODE_RETRY_FOR.
+MODE_RETRY_EVERY = 5.0
+MODE_RETRY_FOR = 60.0
 
 Listener = Callable[[set[str]], None]
 
@@ -53,6 +60,9 @@ class Breezer:
         self._active: Channel | None = None
         self._echo: dict[str, tuple[Any, asyncio.Future[None]]] = {}
         self.fallback_sends = 0
+        self.mode_retries = 0
+        self._mode_gen = 0  # bumped by every mode write: a newer one ends an older one's retries
+        self._mode_retry: asyncio.Task[None] | None = None
         for channel in self.channels:
             channel.bind(self._on_update, self._on_channel_state)
 
@@ -74,6 +84,9 @@ class Breezer:
         self._reselect()
 
     async def stop(self) -> None:
+        if self._mode_retry is not None:
+            self._mode_retry.cancel()
+            self._mode_retry = None
         for channel in self.channels:
             await channel.stop()
         for _, fut in self._echo.values():
@@ -86,7 +99,49 @@ class Breezer:
 
     async def send(self, key: str, value: Any) -> None:
         """Write one parameter. In Auto, a write the device does not echo back within
-        ECHO_TIMEOUT is retried once through the other channel."""
+        ECHO_TIMEOUT is retried once through the other channel. A mode the device has not taken
+        by then is sent again in the background (MODE_RETRY_EVERY, up to MODE_RETRY_FOR)."""
+        if key != p.MODE:
+            await self._send_once(key, value)
+            return
+        self._mode_gen += 1
+        gen = self._mode_gen
+        if self._mode_retry is not None:
+            self._mode_retry.cancel()
+            self._mode_retry = None
+        before = self.state.get(p.MODE)
+        await self._send_once(key, value)
+        if self.state.get(p.MODE) != value and gen == self._mode_gen:
+            self._mode_retry = asyncio.get_running_loop().create_task(self._retry_mode(value, gen, before))
+
+    async def _retry_mode(self, value: Any, gen: int, before: Any) -> None:
+        """Send the mode again until the device takes it. Stops at once if another mode write comes, or if the
+        device reports a mode other than the one it had (a person on the device or in the Hommyn app)."""
+        loop = asyncio.get_running_loop()
+        deadline = loop.time() + MODE_RETRY_FOR
+        while loop.time() < deadline:
+            await asyncio.sleep(MODE_RETRY_EVERY)
+            if gen != self._mode_gen:
+                return
+            now = self.state.get(p.MODE)
+            if now == value:
+                return
+            if now != before:
+                _LOGGER.info("Mode %r not retried: the device went to %r meanwhile", value, now)
+                return
+            channel = self._active
+            if channel is None:
+                continue
+            self.mode_retries += 1
+            _LOGGER.info("Mode %r not taken yet, sending again via %s", value, channel.name)
+            try:
+                await self._send_via(channel, p.MODE, value)
+            except ChannelError:
+                continue
+        if gen == self._mode_gen and self.state.get(p.MODE) != value:
+            _LOGGER.warning("Mode %r not taken within %.0f s", value, MODE_RETRY_FOR)
+
+    async def _send_once(self, key: str, value: Any) -> None:
         primary = self._active
         if primary is None:
             raise NotAvailable
@@ -184,6 +239,7 @@ class Breezer:
             "active": self._active.name if self._active else None,
             "fallback_sends": self.fallback_sends,
             "last_on_mode": self.last_on_mode,
+            "mode_retries": self.mode_retries,
             "channels": {c.name: c.diagnostics() for c in self.channels},
         }
 
