@@ -50,3 +50,11 @@ def test_garbage_value_is_ignored():
     ch, _ = make()
     ch.handle("speed", "n/a", retained=False)
     assert p.SPEED not in ch.snapshot
+
+
+def test_retained_values_carry_no_age_and_live_ones_do():
+    ch, _ = make()
+    ch.handle("mode", "1", retained=True)
+    assert ch.stamps["mode"] == 0.0
+    ch.handle("mode", "2", retained=False)
+    assert ch.stamps["mode"] > 0.0

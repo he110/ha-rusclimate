@@ -5,7 +5,10 @@ online registry, device available if any channel is) and AlexxIT/YandexStation (
 moment the local session dies, return when it is back).
 
 State rule: the active channel is the source of truth. A key the active channel never reports
-(cloud-only diagnostics such as RSSI latency) may still come from the other channel.
+(cloud-only diagnostics such as RSSI latency) may still come from the other channel. On a switch
+the new channel's snapshot is taken only where it is newer than what we hold: otherwise, when the
+local session drops, the cloud's last report (possibly many minutes old) is shown as current, and
+an automation that restores a mode or speed sees nothing to change.
 """
 
 from __future__ import annotations
@@ -22,6 +25,13 @@ from .channel import Channel, ChannelError
 _LOGGER = logging.getLogger(__name__)
 
 ECHO_TIMEOUT = 3.0
+# After a power change the ASP-200S ignores every mode write for a while. Seen live: after an off,
+# `turn_on` at +5, +15 and +25 s and a preset at +15 s got no echo on local nor after the cloud retry;
+# `turn_on` at +40 s worked, and an off 3 s after a power-on was ignored too. So "on" pressed soon after
+# "off" did nothing. A mode write that is not echoed is sent again every MODE_RETRY_EVERY seconds, in
+# the background, for up to MODE_RETRY_FOR.
+MODE_RETRY_EVERY = 5.0
+MODE_RETRY_FOR = 60.0
 
 Listener = Callable[[set[str]], None]
 
@@ -44,11 +54,15 @@ class Breezer:
         self.local = local if mode in (ConnMode.AUTO, ConnMode.LOCAL) else None
         self.cloud = cloud if mode in (ConnMode.AUTO, ConnMode.CLOUD) else None
         self.state: dict[str, Any] = {}
+        self._stamps: dict[str, float] = {}  # when the value we hold was reported (Channel.stamps)
         self.last_on_mode: int = p.Mode.MANUAL
         self._listeners: list[Listener] = []
         self._active: Channel | None = None
         self._echo: dict[str, tuple[Any, asyncio.Future[None]]] = {}
         self.fallback_sends = 0
+        self.mode_retries = 0
+        self._mode_gen = 0  # bumped by every mode write: a newer one ends an older one's retries
+        self._mode_retry: asyncio.Task[None] | None = None
         for channel in self.channels:
             channel.bind(self._on_update, self._on_channel_state)
 
@@ -70,6 +84,9 @@ class Breezer:
         self._reselect()
 
     async def stop(self) -> None:
+        if self._mode_retry is not None:
+            self._mode_retry.cancel()
+            self._mode_retry = None
         for channel in self.channels:
             await channel.stop()
         for _, fut in self._echo.values():
@@ -82,7 +99,49 @@ class Breezer:
 
     async def send(self, key: str, value: Any) -> None:
         """Write one parameter. In Auto, a write the device does not echo back within
-        ECHO_TIMEOUT is retried once through the other channel."""
+        ECHO_TIMEOUT is retried once through the other channel. A mode the device has not taken
+        by then is sent again in the background (MODE_RETRY_EVERY, up to MODE_RETRY_FOR)."""
+        if key != p.MODE:
+            await self._send_once(key, value)
+            return
+        self._mode_gen += 1
+        gen = self._mode_gen
+        if self._mode_retry is not None:
+            self._mode_retry.cancel()
+            self._mode_retry = None
+        before = self.state.get(p.MODE)
+        await self._send_once(key, value)
+        if self.state.get(p.MODE) != value and gen == self._mode_gen:
+            self._mode_retry = asyncio.get_running_loop().create_task(self._retry_mode(value, gen, before))
+
+    async def _retry_mode(self, value: Any, gen: int, before: Any) -> None:
+        """Send the mode again until the device takes it. Stops at once if another mode write comes, or if the
+        device reports a mode other than the one it had (a person on the device or in the Hommyn app)."""
+        loop = asyncio.get_running_loop()
+        deadline = loop.time() + MODE_RETRY_FOR
+        while loop.time() < deadline:
+            await asyncio.sleep(MODE_RETRY_EVERY)
+            if gen != self._mode_gen:
+                return
+            now = self.state.get(p.MODE)
+            if now == value:
+                return
+            if now != before:
+                _LOGGER.info("Mode %r not retried: the device went to %r meanwhile", value, now)
+                return
+            channel = self._active
+            if channel is None:
+                continue
+            self.mode_retries += 1
+            _LOGGER.info("Mode %r not taken yet, sending again via %s", value, channel.name)
+            try:
+                await self._send_via(channel, p.MODE, value)
+            except ChannelError:
+                continue
+        if gen == self._mode_gen and self.state.get(p.MODE) != value:
+            _LOGGER.warning("Mode %r not taken within %.0f s", value, MODE_RETRY_FOR)
+
+    async def _send_once(self, key: str, value: Any) -> None:
         primary = self._active
         if primary is None:
             raise NotAvailable
@@ -131,7 +190,7 @@ class Breezer:
             # Only fill in keys the active channel does not know about.
             known = active.snapshot if active is not None else {}
             changes = {k: v for k, v in changes.items() if k not in known}
-        self._apply(changes)
+        self._apply(changes, channel)
 
     def _on_channel_state(self, channel: Channel) -> None:
         self._reselect()
@@ -144,14 +203,19 @@ class Breezer:
         self._active = new
         changed = {CONNECTION_KEY}
         if new is not None:
-            changed |= self._merge(new.snapshot)
+            newer = {
+                k: v for k, v in new.snapshot.items() if new.stamps.get(k, 0.0) > self._stamps.get(k, -1.0)
+            }
+            changed |= self._merge(newer, new)
         self._notify(changed)
 
-    def _apply(self, changes: dict[str, Any]) -> None:
-        if changed := self._merge(changes):
+    def _apply(self, changes: dict[str, Any], channel: Channel) -> None:
+        if changed := self._merge(changes, channel):
             self._notify(changed)
 
-    def _merge(self, changes: dict[str, Any]) -> set[str]:
+    def _merge(self, changes: dict[str, Any], channel: Channel) -> set[str]:
+        for key in changes:
+            self._stamps[key] = channel.stamps.get(key, 0.0)
         changed = {k for k, v in changes.items() if self.state.get(k, _MISSING) != v}
         for key in changed:
             value = changes[key]
@@ -175,6 +239,7 @@ class Breezer:
             "active": self._active.name if self._active else None,
             "fallback_sends": self.fallback_sends,
             "last_on_mode": self.last_on_mode,
+            "mode_retries": self.mode_retries,
             "channels": {c.name: c.diagnostics() for c in self.channels},
         }
 

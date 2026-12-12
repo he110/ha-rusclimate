@@ -90,7 +90,13 @@ def program_flag(state: dict[str, Any], key: str, offset: int) -> bool | None:
 
 
 def heater_installed(state: dict[str, Any]) -> bool | None:
-    return program_flag(state, PROGRAM_DATA_0, 0)
+    # The low bit, not the whole byte: after a power loss one ASP-200S reported 0x51 here (two others
+    # 0x01) while its heater kept working — supply 21 °C at -3 °C outside, set point 20 kept.
+    # The upper bits are not documented; 0x00 still means no heater.
+    data = state.get(PROGRAM_DATA_0)
+    if not isinstance(data, (bytes, bytearray)) or not data:
+        return None
+    return bool(data[0] & 0x01)
 
 
 def co2_sensor_installed(state: dict[str, Any]) -> bool | None:

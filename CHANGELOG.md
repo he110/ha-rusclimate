@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+- Fix: when the local session dropped, the cloud's older state was shown as current. Each channel
+  now stamps what it reports, and a channel switch takes only what is newer.
+- Fix: a mode write the device did not echo (it ignores them for a while after a power change) is
+  resent every 5 s for up to a minute.
+- Fix: the heater flag is read as the low bit of `program_data/0`; a breezer reporting `0x51` there
+  lost its target temperature.
+
 ## 0.2.0
 
 - New: a Repairs warning when a device has not been reachable over the local network for more than

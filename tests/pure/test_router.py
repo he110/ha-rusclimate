@@ -77,7 +77,49 @@ async def test_auto_prefers_local_and_falls_back(chans):
     assert r.CONNECTION_KEY in events[-1]
 
     local.set_up(False)
-    assert b.active is cloud and b.state[p.SPEED] == 2  # cloud snapshot applied on switch
+    # The cloud's speed 2 is older than local's 3: the switch must not present it as current.
+    assert b.active is cloud and b.state[p.SPEED] == 3
+    cloud.push(speed=4)  # a live cloud report afterwards does count
+    assert b.state[p.SPEED] == 4
+
+
+async def test_fallback_keeps_the_newer_state_the_dying_channel_reported(chans):
+    # Seen live: an automation put the breezer on manual/8 over local; at its restore the local session
+    # dropped, the cloud's older "auto, speed 2" was shown as current, the restore saw nothing to change,
+    # and the breezer ran on speed 8 for 40 minutes.
+    local, cloud = chans
+    b = await make(r.ConnMode.AUTO, local, cloud)
+    cloud.push(mode=2, speed=2)
+    cloud.set_up(True)
+    local.set_up(True)
+    local.push(mode=1, speed=8)
+    assert b.active is local and (b.state[p.MODE], b.state[p.SPEED]) == (1, 8)
+    local.set_up(False)
+    assert b.active is cloud
+    assert (b.state[p.MODE], b.state[p.SPEED]) == (1, 8)
+
+
+async def test_switch_takes_what_the_new_channel_heard_later(chans):
+    local, cloud = chans
+    b = await make(r.ConnMode.AUTO, local, cloud)
+    local.push(mode=1, speed=3)
+    local.set_up(True)
+    cloud.set_up(True)
+    cloud.push(speed=5, diag__rssi=-40)  # heard while local was active: only the cloud-only key is taken
+    assert b.state[p.SPEED] == 3
+    local.set_up(False)
+    assert b.state[p.SPEED] == 5  # newer than local's 3, so it is the device's latest word
+
+
+async def test_retained_value_fills_a_gap_but_never_beats_a_live_one(chans):
+    local, cloud = chans
+    b = await make(r.ConnMode.AUTO, local, cloud)
+    local.push(mode=1)
+    local.set_up(True)
+    cloud._emit({p.MODE: 2, p.SPEED: 2}, stamp=0.0)  # retained: age unknown
+    cloud.set_up(True)
+    local.set_up(False)
+    assert b.state[p.MODE] == 1 and b.state[p.SPEED] == 2
 
 
 async def test_cloud_only_keys_fill_in_while_local_active(chans):
@@ -121,6 +163,7 @@ async def test_auto_retries_via_cloud_when_no_echo(chans):
     assert local.sent == [(p.MODE, 4)]
     assert cloud.sent == [(p.MODE, 4)]
     assert b.fallback_sends == 1
+    await b.stop()  # a mode never echoed is retried in the background
 
 
 async def test_auto_uses_cloud_when_local_send_raises(chans):
@@ -131,6 +174,7 @@ async def test_auto_uses_cloud_when_local_send_raises(chans):
     cloud.set_up(True)
     await b.send(p.MODE, 3)
     assert cloud.sent == [(p.MODE, 3)]
+    await b.stop()
 
 
 async def test_strict_mode_does_not_retry(chans):
@@ -139,7 +183,8 @@ async def test_strict_mode_does_not_retry(chans):
     b = await make(r.ConnMode.LOCAL, local, cloud)
     local.set_up(True)
     await b.send(p.MODE, 4)
-    assert local.sent == [(p.MODE, 4)] and cloud.sent == []
+    assert local.sent == [(p.MODE, 4)] and cloud.sent == []  # never through the other channel
+    await b.stop()
 
 
 async def test_remembers_last_on_mode(chans):
@@ -160,3 +205,110 @@ async def test_listener_gets_only_changed_keys(chans):
     local.push(mode=1, speed=2)
     local.push(mode=1, speed=2, time=10)
     assert seen == [{p.MODE, p.SPEED}, {p.TURBO_TIME}]
+
+
+# --- a mode the device ignores right after a power change ------------------------------------
+
+
+class DeafFor(FakeChannel):
+    """Ignores the first `deaf` mode writes, as the ASP-200S does for 15–25 s after an off."""
+
+    def __init__(self, name: str, deaf: int) -> None:
+        super().__init__(name)
+        self.deaf = deaf
+
+    async def send(self, key, value):
+        if key == p.MODE and self.deaf > 0:
+            if self.fail_send or not self.up:
+                raise ChannelError("down")
+            self.deaf -= 1
+            self.sent.append((key, value))
+            return
+        await super().send(key, value)
+
+
+@pytest.fixture
+def fast_retry(monkeypatch):
+    monkeypatch.setattr(r, "MODE_RETRY_EVERY", 0.02)
+    monkeypatch.setattr(r, "MODE_RETRY_FOR", 0.5)
+
+
+async def _settle(b, seconds=0.3):
+    await asyncio.sleep(seconds)
+
+
+async def test_a_mode_the_device_ignored_is_sent_again_until_taken(fast_retry):
+    local, cloud = DeafFor("local", deaf=4), DeafFor("cloud", deaf=4)
+    b = await make(r.ConnMode.AUTO, local, cloud)
+    local.push(mode=0)
+    local.set_up(True)
+    cloud.set_up(True)
+    await b.send(p.MODE, 2)  # local and the cloud fallback both ignored
+    assert b.state[p.MODE] == 0
+    await _settle(b)
+    assert b.state[p.MODE] == 2 and b.mode_retries >= 1
+    sent = len(local.sent)
+    await _settle(b)
+    assert len(local.sent) == sent, "taken: no more sends"
+
+
+async def test_a_newer_mode_write_ends_the_older_retry(fast_retry):
+    local = DeafFor("local", deaf=100)
+    b = await make(r.ConnMode.LOCAL, local, None)
+    local.push(mode=0)
+    local.set_up(True)
+    await b.send(p.MODE, 2)
+    await asyncio.sleep(0.05)
+    local.deaf = 0
+    await b.send(p.MODE, 0)  # off again: the retry of 2 must not switch it back on
+    k = len(local.sent)
+    await _settle(b)
+    assert b.state[p.MODE] == 0
+    assert (p.MODE, 2) not in local.sent[k - 1 :]
+
+
+async def test_the_retry_stops_when_the_device_changes_mode_itself(fast_retry):
+    local = DeafFor("local", deaf=100)
+    b = await make(r.ConnMode.LOCAL, local, None)
+    local.push(mode=0)
+    local.set_up(True)
+    await b.send(p.MODE, 2)
+    local.push(mode=1)  # a person on the device or in the Hommyn app
+    await asyncio.sleep(0.05)
+    n = len(local.sent)
+    await _settle(b)
+    assert len(local.sent) == n and b.state[p.MODE] == 1
+
+
+async def test_the_retry_gives_up_after_its_window(fast_retry):
+    local = DeafFor("local", deaf=1000)
+    b = await make(r.ConnMode.LOCAL, local, None)
+    local.push(mode=0)
+    local.set_up(True)
+    await b.send(p.MODE, 2)
+    await asyncio.sleep(0.8)
+    n = len(local.sent)
+    await asyncio.sleep(0.2)
+    assert len(local.sent) == n and b.state[p.MODE] == 0
+
+
+async def test_other_keys_are_not_retried(fast_retry):
+    local = FakeChannel("local", echo=False)
+    b = await make(r.ConnMode.LOCAL, local, None)
+    local.push(mode=1, speed=1)
+    local.set_up(True)
+    await b.send(p.SPEED, 3)
+    await _settle(b)
+    assert local.sent == [(p.SPEED, 3)]
+
+
+async def test_stop_cancels_a_running_retry(fast_retry):
+    local = DeafFor("local", deaf=1000)
+    b = await make(r.ConnMode.LOCAL, local, None)
+    local.push(mode=0)
+    local.set_up(True)
+    await b.send(p.MODE, 2)
+    await b.stop()
+    n = len(local.sent)
+    await _settle(b)
+    assert len(local.sent) == n
