@@ -69,7 +69,7 @@ async def loaded59(hass, channels):
     [(ConnMode.AUTO, {"local", "cloud"}), (ConnMode.LOCAL, {"local"}), (ConnMode.CLOUD, {"cloud"})],
 )
 async def test_type_59_opens_the_channels_its_mode_asks_for(hass, channels, mode, kinds):
-    # The local UDP channel was proven on all three ASP-200S of the house, 2026-10-27, while the vendor broker was down.
+    # The local UDP channel was proven on live ASP-200S units while the vendor broker was down.
     entry = make_entry_59(mode)
     entry.add_to_hass(hass)
     assert await hass.config_entries.async_setup(entry.entry_id)
@@ -99,7 +99,7 @@ async def test_climate_speeds_one_to_eight(hass, loaded59):
 
 
 async def test_auto_on_speed_nine_shows_it(hass, loaded59):
-    # Bedroom 2026-11-13: «auto» picked 9 with turbo off; HA showed no speed, the panel a blank, the night guard saw 0.
+    # Seen live: auto picked 9 with turbo off, and HA showed no fan mode at all.
     _, ch = loaded59
     ch["cloud"].push({p.MODE: 2, p.SPEED: 9})
     await hass.async_block_till_done()

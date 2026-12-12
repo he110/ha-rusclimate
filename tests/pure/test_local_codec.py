@@ -47,8 +47,8 @@ def test_encode_round_trips_through_decode():
         assert local.decode_udp(UdpCommand.from_bytes(wire)) == {key: value}
 
 
-# ASP-200S (type 59), module firmware 1.21: frames of the state dump read live on 2026-10-27, cross-checked against
-# the cloud state the same evening (Спальня: damper open = 0, Ваня: closed = 1, as cloud "true" is closed).
+# ASP-200S (type 59), module firmware 1.21: frames of the state dump read live, cross-checked against the
+# cloud state (damper open = 0, closed = 1, as cloud "true" is closed).
 def test_decode_asp200_frames_seen_live():
     assert local.decode_udp(cmd("200400")) == {p.PM25: 4}
     assert local.decode_udp(cmd("1800")) == {p.IONIZER: False}

@@ -15,7 +15,7 @@ or both with automatic fallback.
 Supported devices:
 
 - **Ballu ONEAIR ASP-100 / Electrolux EASP-100** breezer (Hommyn device type 69) — local and cloud.
-- **Ballu ONEAIR ASP-200S** breezer (Hommyn device type 59) — cloud only, see
+- **Ballu ONEAIR ASP-200S** breezer (Hommyn device type 59) — local and cloud, see
   [Entities (ASP-200S)](#entities-asp-200s).
 
 [Русская версия](README.ru.md)
@@ -57,12 +57,13 @@ connection and signal entities as the ASP-100, with these differences:
 
 | Entity | What it does |
 |---|---|
-| Climate | Fan speed 1–8 (turbo runs at 9, which is not a selectable speed). Setting a speed in auto switches the device to manual. |
+| Climate | Fan speed 1–8 to choose; the current speed shows 9 too, since turbo and auto run on it. Setting a speed in auto switches the device to manual. |
 | PM2.5 | Particulate matter, µg/m³ |
 | Pre-filter | Remaining pre-filter resource, % (the main filter is **Filter**) |
 | Ionizer, UV lamp | Air purification switches |
 | Damper | On = open (the device's own flag is the inverse); available **in manual mode only** — in the other modes the device drives the damper itself and ignores the command |
 | Damper position | Open / closed (recirculation), in **every** mode — including the ones where the device drives the damper |
+| Reset filter, Reset pre-filter | Buttons that reset the wear counter after a filter change, as in the Hommyn app (sent through the cloud) |
 
 There is no Sound select: the ambient sounds are not verified on this model.
 
@@ -128,10 +129,11 @@ automation:
 
 ## Known limitations
 
-- **ASP-200S works through the cloud only.** The local codec is verified on the ASP-100; for device
-  type 59 the connection mode is always Cloud, whatever is chosen. Checked live on module firmware
-  1.21: speed, modes, ionizer and damper commands; the UV lamp command and the ventilation preset are
-  not verified yet.
+- **ASP-200S, local channel:** the handshake, the state dump and pushed changes are verified on
+  module firmware 1.21, and one write (button sound); writes of mode, speed, ionizer, UV and damper
+  over UDP are not verified yet — in Auto an unechoed write is retried through the cloud. Over the
+  cloud: speed, modes, ionizer and damper verified; the UV lamp command and the ventilation preset
+  are not. The filter reset buttons always go through the cloud.
 
 - Night mode always runs at speed 1, as in the Hommyn app: the device has no separate night speed
   setting (checked on ASP-100, module firmware 1.38). Setting any speed leaves night mode.

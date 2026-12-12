@@ -19,7 +19,7 @@ PARALLEL_UPDATES = 0
 @dataclass(frozen=True, kw_only=True)
 class RusclimateButtonDescription(ButtonEntityDescription):
     # Index into the ``expendables`` list **of the command**. It runs the other way round from the state list
-    # (state: filter, pre-filter; command: pre-filter, filter) — proved on the live breezers, 2026-10-09.
+    # (state: filter, pre-filter; command: pre-filter, filter) — proved on a live ASP-200S.
     slot: int
 
 

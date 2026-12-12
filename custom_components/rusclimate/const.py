@@ -41,8 +41,8 @@ PROFILES: dict[int, Profile] = {
         melody=True,
         purifier=False,
     ),
-    # Verified live on an ASP-200S, module firmware 1.21: the cloud channel since 2026-09-30; the local one
-    # 2026-10-27 (all three read in full and cross-checked against the cloud, one write echoed in 0.03 s).
+    # Verified live on ASP-200S units, module firmware 1.21: the cloud channel, and the local one (state
+    # read in full and cross-checked against the cloud, one write echoed in 0.03 s).
     DEVICE_TYPE_BREEZER_ASP200: Profile(
         model="Ballu ONEAIR ASP-200S", speed_max=8, local=True, melody=False, purifier=True
     ),

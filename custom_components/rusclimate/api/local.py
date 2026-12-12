@@ -115,7 +115,7 @@ def decode_udp(cmd: UdpCommand) -> dict[str, Any]:
             return {p.TURBO_TIME: int(cmd.value)}
         case UdpCommandType.ERROR:
             return {p.ERROR_CODE: int(cmd.value)}
-        # ASP-200S (type 59), read live 2026-10-27 against the cloud state. DAMPER 1 is closed, as cloud "true".
+        # ASP-200S (type 59), checked live against the cloud state. DAMPER 1 is closed, as cloud "true".
         case UdpCommandType.PM2:
             return {p.PM25: int(cmd.value)}
         case UdpCommandType.IONIZATION:
@@ -155,7 +155,8 @@ def encode_udp(key: str, value: Any) -> UdpCommand:
             return CmdDamper(int(bool(value)))
         case p.PROGRAM_DATA_0 | p.PROGRAM_DATA_1:
             return CmdProgramData(bytes(value), mode=int(key.rsplit("/", 1)[1]))
-    # EXPENDABLES stays cloud-only: the cloud command's slots run opposite to the state list, and the UDP order is unproven.
+    # EXPENDABLES stays cloud-only: the cloud command's slots run opposite to the state list,
+    # and the UDP order is unproven.
     raise ChannelError(f"parameter {key} is not writable over UDP")
 
 
@@ -257,7 +258,7 @@ class LocalChannel(Channel):
 
     def _on_frame(self, _payload: bytes, cmd: UdpCommand) -> None:
         """Firmware comes from the handshake: the mDNS ``firmware`` of an ASP-200S reads 0.9 while its
-        module runs 1.21 (both seen live 2026-10-27)."""
+        module runs 1.21 (both seen live)."""
         if isinstance(cmd, CmdHandshake) and hasattr(cmd, "fw_major"):
             self._emit({p.FIRMWARE: f"{cmd.fw_major}.{cmd.fw_minor}"})
 
