@@ -1,8 +1,10 @@
+import pytest
 from pysyncleo.commands import UdpCommand
 from pysyncleo.models import DiagnosticStatus
 
 from rc.api import local
 from rc.api import params as p
+from rc.api.channel import ChannelError
 
 
 def cmd(hex_payload: str) -> UdpCommand:
@@ -43,3 +45,39 @@ def test_encode_round_trips_through_decode():
         command = local.encode_udp(key, value)
         wire = bytes([command.command_type.value]) + command.serialize()
         assert local.decode_udp(UdpCommand.from_bytes(wire)) == {key: value}
+
+
+# ASP-200S (type 59), module firmware 1.21: frames of the state dump read live, cross-checked against the
+# cloud state (damper open = 0, closed = 1, as cloud "true" is closed).
+def test_decode_asp200_frames_seen_live():
+    assert local.decode_udp(cmd("200400")) == {p.PM25: 4}
+    assert local.decode_udp(cmd("1800")) == {p.IONIZER: False}
+    assert local.decode_udp(cmd("2100")) == {p.UV_LAMP: False}
+    assert local.decode_udp(cmd("2600")) == {p.DAMPER: False}
+    assert local.decode_udp(cmd("2601")) == {p.DAMPER: True}
+    assert local.decode_udp(cmd("22" + "5b00" + "5000")) == {p.EXPENDABLES: [91, 80]}
+
+
+def test_asp200_switches_round_trip():
+    for key in (p.IONIZER, p.UV_LAMP, p.DAMPER):
+        for value in (True, False):
+            command = local.encode_udp(key, value)
+            wire = bytes([command.command_type.value]) + command.serialize()
+            assert local.decode_udp(UdpCommand.from_bytes(wire)) == {key: value}
+
+
+def test_expendables_reset_is_not_sent_over_udp():
+    # The cloud command's slots run opposite to the state list; the UDP order is unproven, so a reset must
+    # go through the cloud (Breezer.command falls back on this error).
+    with pytest.raises(ChannelError):
+        local.encode_udp(p.EXPENDABLES, [0, 100])
+
+
+def test_firmware_comes_from_the_handshake_not_mdns():
+    # An ASP-200S advertises firmware=0.9 over mDNS while its handshake says 1.21.
+    ch = local.LocalChannel("aabbccddeeff", "00" * 16, local.UdpHub(), lambda: 180)
+    ch.update_endpoint("192.0.2.1", 41122, {"firmware": "0.9", "protocol": "2"})
+    assert p.FIRMWARE not in ch.snapshot
+    handshake = UdpCommand.from_bytes(bytes([0x00, 2, 0, 1, 21, 1]) + b"\x00" * 16)
+    ch._on_frame(b"", handshake)
+    assert ch.snapshot[p.FIRMWARE] == "1.21"

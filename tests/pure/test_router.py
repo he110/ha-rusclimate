@@ -133,6 +133,27 @@ async def test_auto_uses_cloud_when_local_send_raises(chans):
     assert cloud.sent == [(p.MODE, 3)]
 
 
+async def test_command_the_active_channel_cannot_carry_goes_through_the_other(chans):
+    # A filter reset is cloud-only: over UDP the local channel raises, and the command must still go out.
+    local, cloud = chans
+    local.fail_send = True
+    local.up = True
+    b = await make(r.ConnMode.AUTO, local, cloud)
+    cloud.set_up(True)
+    await b.command(p.EXPENDABLES, [0, 100])
+    assert cloud.sent == [(p.EXPENDABLES, [0, 100])]
+    assert b.fallback_sends == 1
+
+
+async def test_command_in_strict_local_does_not_fall_back(chans):
+    local, cloud = chans
+    local.fail_send = True
+    b = await make(r.ConnMode.LOCAL, local, cloud)
+    local.set_up(True)
+    with pytest.raises(ChannelError):
+        await b.command(p.EXPENDABLES, [0, 100])
+
+
 async def test_strict_mode_does_not_retry(chans):
     local, cloud = chans
     local.echo = False

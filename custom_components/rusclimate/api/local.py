@@ -16,12 +16,16 @@ from typing import Any
 from pysyncleo.commands import (
     CmdAmount,
     CmdBacklight,
+    CmdDamper,
+    CmdHandshake,
     CmdInitDiagnostic,
+    CmdIonization,
     CmdMode,
     CmdProgramData,
     CmdSpeed,
     CmdTargetTemperature,
     CmdTimeSync,
+    CmdUltraviolet,
     CmdVolume,
     UdpCommand,
 )
@@ -111,6 +115,15 @@ def decode_udp(cmd: UdpCommand) -> dict[str, Any]:
             return {p.TURBO_TIME: int(cmd.value)}
         case UdpCommandType.ERROR:
             return {p.ERROR_CODE: int(cmd.value)}
+        # ASP-200S (type 59), checked live against the cloud state. DAMPER 1 is closed, as cloud "true".
+        case UdpCommandType.PM2:
+            return {p.PM25: int(cmd.value)}
+        case UdpCommandType.IONIZATION:
+            return {p.IONIZER: bool(cmd.value)}
+        case UdpCommandType.ULTRAVIOLET:
+            return {p.UV_LAMP: bool(cmd.value)}
+        case UdpCommandType.DAMPER:
+            return {p.DAMPER: bool(cmd.value)}
         case UdpCommandType.PROGRAM_DATA:
             raw = bytes(cmd.value or b"")
             return {f"program_data/{raw[0]}": raw[1:]} if raw else {}
@@ -134,8 +147,16 @@ def encode_udp(key: str, value: Any) -> UdpCommand:
             return CmdVolume(bool(value))
         case p.BACKLIGHT_AUTO_OFF:
             return CmdBacklight(bool(value))
+        case p.IONIZER:
+            return CmdIonization(bool(value))
+        case p.UV_LAMP:
+            return CmdUltraviolet(bool(value))
+        case p.DAMPER:
+            return CmdDamper(int(bool(value)))
         case p.PROGRAM_DATA_0 | p.PROGRAM_DATA_1:
             return CmdProgramData(bytes(value), mode=int(key.rsplit("/", 1)[1]))
+    # EXPENDABLES stays cloud-only: the cloud command's slots run opposite to the state list,
+    # and the UDP order is unproven.
     raise ChannelError(f"parameter {key} is not writable over UDP")
 
 
@@ -184,8 +205,6 @@ class LocalChannel(Channel):
             or (self._endpoint[2].get("public") != txt.get("public"))
         )
         self._endpoint = new
-        if firmware := txt.get("firmware"):
-            self._emit({p.FIRMWARE: str(firmware)})
         idle = self._conn is None or self._conn.state in (
             ConnectionState.DISCONNECTED,
             ConnectionState.NOT_CONNECTED,
@@ -218,7 +237,9 @@ class LocalChannel(Channel):
             return
         host, port, txt = self._endpoint
         device = SyncleoUdpDevice.from_zeroconf(host, port, {**txt, "token": self._token})
-        conn = _Connection(device, self._hub.transport, tz_offset=self._tz_offset)
+        conn = _Connection(
+            device, self._hub.transport, command_factory=self._on_frame, tz_offset=self._tz_offset
+        )
         conn.register_callback(self._on_command)
         conn.register_state_callback(self._on_conn_state)
         self._conn = conn
@@ -234,6 +255,12 @@ class LocalChannel(Channel):
         conn.disconnect()
         self._hub.detach(conn)
         self._emit_state()
+
+    def _on_frame(self, _payload: bytes, cmd: UdpCommand) -> None:
+        """Firmware comes from the handshake: the mDNS ``firmware`` of an ASP-200S reads 0.9 while its
+        module runs 1.21 (both seen live)."""
+        if isinstance(cmd, CmdHandshake) and hasattr(cmd, "fw_major"):
+            self._emit({p.FIRMWARE: f"{cmd.fw_major}.{cmd.fw_minor}"})
 
     def _on_command(self, cmd: UdpCommand) -> None:
         if changes := decode_udp(cmd):

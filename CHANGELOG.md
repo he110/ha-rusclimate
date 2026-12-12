@@ -1,5 +1,20 @@
 # Changelog
 
+## Unreleased
+
+- New: **Ballu ONEAIR ASP-200S** (Hommyn device type 59), local and cloud. Fan speed 1–8, PM2.5 and
+  pre-filter sensors, ionizer, UV lamp and damper switches; the damper is available in manual mode
+  only, where the device accepts it. The Sound select is not created for this model.
+- Device types are described by a per-type profile (`const.PROFILES`); the ASP-100 behaves as before.
+- Fix: the ASP-200S damper switch was inverted — the device reports `damper: true` when the damper is
+  closed. The switch now reads on = open and sends accordingly.
+- New: **Damper position** binary sensor (ASP-200S), open or closed in every mode; the damper switch
+  stays available in manual only.
+- New: **Reset filter** / **Reset pre-filter** buttons (ASP-200S), as in the Hommyn app.
+- The ASP-200S current fan speed shows 9 as well: auto and turbo run on it (it is still not a
+  selectable speed).
+- Entity icons (`icons.json`): presets, fan speeds, switches and sensors.
+
 ## 0.2.0
 
 - New: a Repairs warning when a device has not been reachable over the local network for more than
