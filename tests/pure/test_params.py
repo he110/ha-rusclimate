@@ -88,3 +88,12 @@ def test_decode_asp200_snapshot():
     assert p.filter_percent({p.EXPENDABLES: [76]}, 1) is None  # ASP-100 has one filter
     assert p.heater_installed(state) is True
     assert p.co2_sensor_installed(state) is True
+
+
+def test_expendables_reset_lists_leave_the_other_counter_alone():
+    # Seen on the broker from the Hommyn app, 2026-10-09: 100 resets, 0 leaves alone.
+    # The command's slots: 0 the pre-filter, 1 the main filter (the state list is the other way round).
+    assert p.expendables_reset(0) == [100, 0]
+    assert p.expendables_reset(1) == [0, 100]
+    assert p.encode_cloud(p.EXPENDABLES, p.expendables_reset(1)) == "[0,100]"
+    assert p.EXPENDABLES in p.WRITABLE

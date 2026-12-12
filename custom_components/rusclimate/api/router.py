@@ -114,6 +114,14 @@ class Breezer:
             if self._echo.get(key, (None, None))[1] is fut:
                 del self._echo[key]
 
+    async def command(self, key: str, value: Any) -> None:
+        """Fire a one-shot command that the device does not echo back as state (a reset leaves
+        the percentages where they were), so there is no echo to wait for."""
+        primary = self._active
+        if primary is None:
+            raise NotAvailable
+        await self._send_via(primary, key, value)
+
     def _fallback_for(self, channel: Channel) -> Channel | None:
         if self.mode is not ConnMode.AUTO:
             return None

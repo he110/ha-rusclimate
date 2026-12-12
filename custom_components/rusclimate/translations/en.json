@@ -128,6 +128,14 @@
       "damper_position": {
         "name": "Damper position"
       }
+    },
+    "button": {
+      "reset_filter": {
+        "name": "Reset filter"
+      },
+      "reset_prefilter": {
+        "name": "Reset pre-filter"
+      }
     }
   },
   "device": {

@@ -66,7 +66,19 @@ WRITABLE = {
     IONIZER,
     UV_LAMP,
     DAMPER,
+    EXPENDABLES,
 }
+
+# A reset is a write to ``expendables`` of a two-number list, 100 in the slot to reset and 0 in the other, which the
+# device leaves alone. **The command's slots run the other way round from the state list**: slot 0 is the pre-filter,
+# slot 1 the main filter (state: 0 the filter, 1 the pre-filter). Proved on the live ASP-200S, 2026-10-09: ``[0,100]``
+# took the filter 93 -> 100 and left the pre-filter, ``[100,0]`` took the pre-filter 8 -> 100 and left the filter.
+# Seen first on the broker while the owner pressed the Hommyn app's buttons.
+EXPENDABLE_SLOTS = 2
+
+
+def expendables_reset(slot: int) -> list[int]:
+    return [100 if i == slot else 0 for i in range(EXPENDABLE_SLOTS)]
 
 
 def decode_cloud(key: str, raw: str) -> Any:
@@ -95,6 +107,8 @@ def encode_cloud(key: str, value: Any) -> str:
         return bytes(value).hex()
     if key == TARGET_TEMPERATURE:
         return str(round(value))
+    if key == EXPENDABLES:
+        return "[" + ",".join(str(int(v)) for v in value) + "]"
     return str(int(value))
 
 

@@ -52,9 +52,9 @@ class RusclimateEntity(Entity):
         if CONNECTION_KEY in changed or changed & self._watch:
             self.async_write_ha_state()
 
-    async def _send(self, key: str, value: Any) -> None:
+    async def _send(self, key: str, value: Any, *, command: bool = False) -> None:
         try:
-            await self.breezer.send(key, value)
+            await (self.breezer.command if command else self.breezer.send)(key, value)
         except NotAvailable as err:
             raise HomeAssistantError(translation_domain=DOMAIN, translation_key="not_available") from err
         except ChannelError as err:

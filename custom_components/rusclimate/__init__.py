@@ -16,6 +16,7 @@ from .runtime import RuntimeData, RusclimateConfigEntry, Shared
 
 PLATFORMS: list[Platform] = [
     Platform.BINARY_SENSOR,
+    Platform.BUTTON,
     Platform.CLIMATE,
     Platform.SELECT,
     Platform.SENSOR,

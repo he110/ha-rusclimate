@@ -174,3 +174,17 @@ async def test_damper_position_is_known_in_every_mode(hass, loaded59):
     ch["cloud"].push({p.DAMPER: True})
     await hass.async_block_till_done()
     assert hass.states.get(position).state == "off"
+
+
+async def test_reset_buttons_send_one_command_and_do_not_wait_for_an_echo(hass, loaded59):
+    # A reset leaves the percentages as they were, so no state echo follows; the press must
+    # return at once instead of waiting out the echo timeout.
+    _, ch = loaded59
+    for entity, expected in (
+        ("button.office_breezer_reset_filter", [0, 100]),
+        ("button.office_breezer_reset_pre_filter", [100, 0]),
+    ):
+        assert hass.states.get(entity) is not None, entity
+        await hass.services.async_call("button", "press", {"entity_id": entity}, blocking=True)
+        assert ch["cloud"].sent[-1] == (p.EXPENDABLES, expected)
+    assert len(ch["cloud"].sent) == 2

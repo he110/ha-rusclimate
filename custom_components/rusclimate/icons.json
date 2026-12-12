@@ -86,6 +86,14 @@
           "on": "mdi:valve-open"
         }
       }
+    },
+    "button": {
+      "reset_filter": {
+        "default": "mdi:air-filter"
+      },
+      "reset_prefilter": {
+        "default": "mdi:air-filter"
+      }
     }
   }
 }
