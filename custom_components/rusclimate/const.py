@@ -26,7 +26,7 @@ class Profile:
 
     model: str
     speed_max: int
-    # The local UDP codec was verified on type 69 only; other types stay on the cloud channel.
+    # Whether the local UDP codec is verified for this type; an unverified type stays on the cloud channel.
     local: bool
     melody: bool
     # PM2.5 sensor, pre-filter, ionizer, UV lamp and damper.
@@ -41,9 +41,10 @@ PROFILES: dict[int, Profile] = {
         melody=True,
         purifier=False,
     ),
-    # Verified live on an ASP-200S, module firmware 1.21, over the cloud channel only.
+    # Verified live on an ASP-200S, module firmware 1.21: the cloud channel since 2026-09-30; the local one
+    # 2026-10-27 (all three read in full and cross-checked against the cloud, one write echoed in 0.03 s).
     DEVICE_TYPE_BREEZER_ASP200: Profile(
-        model="Ballu ONEAIR ASP-200S", speed_max=8, local=False, melody=False, purifier=True
+        model="Ballu ONEAIR ASP-200S", speed_max=8, local=True, melody=False, purifier=True
     ),
 }
 SUPPORTED_DEVICE_TYPES = set(PROFILES)

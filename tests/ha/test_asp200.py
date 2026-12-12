@@ -1,4 +1,4 @@
-"""Ballu ONEAIR ASP-200S (device type 59): cloud only, speeds 1–8, PM2.5, pre-filter, purifier switches."""
+"""Ballu ONEAIR ASP-200S (device type 59): local and cloud, speeds 1–8, PM2.5, pre-filter, purifier switches."""
 
 from typing import Any
 
@@ -64,15 +64,19 @@ async def loaded59(hass, channels):
     return entry, channels
 
 
-@pytest.mark.parametrize("mode", [ConnMode.AUTO, ConnMode.LOCAL])
-async def test_type_59_never_opens_a_local_channel(hass, channels, mode):
-    # The local UDP codec is verified on type 69 only.
+@pytest.mark.parametrize(
+    ("mode", "kinds"),
+    [(ConnMode.AUTO, {"local", "cloud"}), (ConnMode.LOCAL, {"local"}), (ConnMode.CLOUD, {"cloud"})],
+)
+async def test_type_59_opens_the_channels_its_mode_asks_for(hass, channels, mode, kinds):
+    # The local UDP channel was proven on all three ASP-200S of the house, 2026-10-27, while the vendor broker was down.
     entry = make_entry_59(mode)
     entry.add_to_hass(hass)
     assert await hass.config_entries.async_setup(entry.entry_id)
-    assert "local" not in channels
-    assert entry.runtime_data.breezer.local is None
-    assert entry.runtime_data.breezer.cloud is channels["cloud"]
+    assert set(channels) == kinds
+    breezer = entry.runtime_data.breezer
+    assert (breezer.local is not None) == ("local" in kinds)
+    assert (breezer.cloud is not None) == ("cloud" in kinds)
 
 
 async def test_climate_speeds_one_to_eight(hass, loaded59):
