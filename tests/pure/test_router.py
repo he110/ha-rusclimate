@@ -77,7 +77,49 @@ async def test_auto_prefers_local_and_falls_back(chans):
     assert r.CONNECTION_KEY in events[-1]
 
     local.set_up(False)
-    assert b.active is cloud and b.state[p.SPEED] == 2  # cloud snapshot applied on switch
+    # The cloud's speed 2 is older than local's 3: the switch must not present it as current.
+    assert b.active is cloud and b.state[p.SPEED] == 3
+    cloud.push(speed=4)  # a live cloud report afterwards does count
+    assert b.state[p.SPEED] == 4
+
+
+async def test_fallback_keeps_the_newer_state_the_dying_channel_reported(chans):
+    # Seen live: an automation put the breezer on manual/8 over local; at its restore the local session
+    # dropped, the cloud's older "auto, speed 2" was shown as current, the restore saw nothing to change,
+    # and the breezer ran on speed 8 for 40 minutes.
+    local, cloud = chans
+    b = await make(r.ConnMode.AUTO, local, cloud)
+    cloud.push(mode=2, speed=2)
+    cloud.set_up(True)
+    local.set_up(True)
+    local.push(mode=1, speed=8)
+    assert b.active is local and (b.state[p.MODE], b.state[p.SPEED]) == (1, 8)
+    local.set_up(False)
+    assert b.active is cloud
+    assert (b.state[p.MODE], b.state[p.SPEED]) == (1, 8)
+
+
+async def test_switch_takes_what_the_new_channel_heard_later(chans):
+    local, cloud = chans
+    b = await make(r.ConnMode.AUTO, local, cloud)
+    local.push(mode=1, speed=3)
+    local.set_up(True)
+    cloud.set_up(True)
+    cloud.push(speed=5, diag__rssi=-40)  # heard while local was active: only the cloud-only key is taken
+    assert b.state[p.SPEED] == 3
+    local.set_up(False)
+    assert b.state[p.SPEED] == 5  # newer than local's 3, so it is the device's latest word
+
+
+async def test_retained_value_fills_a_gap_but_never_beats_a_live_one(chans):
+    local, cloud = chans
+    b = await make(r.ConnMode.AUTO, local, cloud)
+    local.push(mode=1)
+    local.set_up(True)
+    cloud._emit({p.MODE: 2, p.SPEED: 2}, stamp=0.0)  # retained: age unknown
+    cloud.set_up(True)
+    local.set_up(False)
+    assert b.state[p.MODE] == 1 and b.state[p.SPEED] == 2
 
 
 async def test_cloud_only_keys_fill_in_while_local_active(chans):

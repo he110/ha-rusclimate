@@ -43,3 +43,18 @@ def test_encode_round_trips_through_decode():
         command = local.encode_udp(key, value)
         wire = bytes([command.command_type.value]) + command.serialize()
         assert local.decode_udp(UdpCommand.from_bytes(wire)) == {key: value}
+
+
+def test_a_dropped_session_takes_its_snapshot_with_it():
+    # The next session's dump must reach the router in full; a value equal to the old session's would
+    # otherwise be swallowed as "no change" and the router would keep whatever it held meanwhile.
+    from pysyncleo.enums import ConnectionState
+
+    ch = local.LocalChannel("aabbccddeeff", "00" * 16, local.UdpHub(), lambda: 180)
+    seen = []
+    ch.bind(lambda _c, changes: seen.append(changes), lambda _c: None)
+    ch._emit({p.MODE: 1, p.SPEED: 8})
+    ch._on_conn_state(ConnectionState.DISCONNECTED)
+    assert ch.snapshot == {} and ch.stamps == {}
+    ch._emit({p.MODE: 1, p.SPEED: 8})
+    assert seen[-1] == {p.MODE: 1, p.SPEED: 8}

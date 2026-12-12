@@ -180,7 +180,8 @@ class CloudChannel(Channel):
             except ValueError, TypeError:
                 _LOGGER.debug("Ignoring undecodable cloud value %s=%r", key, raw)
             else:
-                self._emit({key: value})
+                # A retained value may be hours old: it fills a gap but never beats a value heard live.
+                self._emit({key: value}, stamp=0.0 if retained else None)
         if self.available != was:
             self._emit_state()
 

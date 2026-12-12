@@ -5,7 +5,10 @@ online registry, device available if any channel is) and AlexxIT/YandexStation (
 moment the local session dies, return when it is back).
 
 State rule: the active channel is the source of truth. A key the active channel never reports
-(cloud-only diagnostics such as RSSI latency) may still come from the other channel.
+(cloud-only diagnostics such as RSSI latency) may still come from the other channel. On a switch
+the new channel's snapshot is taken only where it is newer than what we hold: otherwise, when the
+local session drops, the cloud's last report (possibly many minutes old) is shown as current, and
+an automation that restores a mode or speed sees nothing to change.
 """
 
 from __future__ import annotations
@@ -44,6 +47,7 @@ class Breezer:
         self.local = local if mode in (ConnMode.AUTO, ConnMode.LOCAL) else None
         self.cloud = cloud if mode in (ConnMode.AUTO, ConnMode.CLOUD) else None
         self.state: dict[str, Any] = {}
+        self._stamps: dict[str, float] = {}  # when the value we hold was reported (Channel.stamps)
         self.last_on_mode: int = p.Mode.MANUAL
         self._listeners: list[Listener] = []
         self._active: Channel | None = None
@@ -131,7 +135,7 @@ class Breezer:
             # Only fill in keys the active channel does not know about.
             known = active.snapshot if active is not None else {}
             changes = {k: v for k, v in changes.items() if k not in known}
-        self._apply(changes)
+        self._apply(changes, channel)
 
     def _on_channel_state(self, channel: Channel) -> None:
         self._reselect()
@@ -144,14 +148,19 @@ class Breezer:
         self._active = new
         changed = {CONNECTION_KEY}
         if new is not None:
-            changed |= self._merge(new.snapshot)
+            newer = {
+                k: v for k, v in new.snapshot.items() if new.stamps.get(k, 0.0) > self._stamps.get(k, -1.0)
+            }
+            changed |= self._merge(newer, new)
         self._notify(changed)
 
-    def _apply(self, changes: dict[str, Any]) -> None:
-        if changed := self._merge(changes):
+    def _apply(self, changes: dict[str, Any], channel: Channel) -> None:
+        if changed := self._merge(changes, channel):
             self._notify(changed)
 
-    def _merge(self, changes: dict[str, Any]) -> set[str]:
+    def _merge(self, changes: dict[str, Any], channel: Channel) -> set[str]:
+        for key in changes:
+            self._stamps[key] = channel.stamps.get(key, 0.0)
         changed = {k for k, v in changes.items() if self.state.get(k, _MISSING) != v}
         for key in changed:
             value = changes[key]
