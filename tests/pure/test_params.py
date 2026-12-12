@@ -60,3 +60,11 @@ def test_flags_unknown_until_program_data_arrives():
     assert p.heater_installed({}) is None
     assert p.co2_sensor_installed({p.PROGRAM_DATA_0: b"\x01"}) is None
     assert p.filter_percent({p.EXPENDABLES: []}) is None
+
+
+def test_heater_flag_is_the_low_bit():
+    # Seen live on an ASP-200S after a power loss: program_data/0 "5101", heater working.
+    assert p.heater_installed({p.PROGRAM_DATA_0: bytes.fromhex("5101")}) is True
+    assert p.heater_installed({p.PROGRAM_DATA_0: bytes.fromhex("0101")}) is True
+    assert p.heater_installed({p.PROGRAM_DATA_0: bytes.fromhex("0001")}) is False
+    assert p.heater_installed({p.PROGRAM_DATA_0: b""}) is None
