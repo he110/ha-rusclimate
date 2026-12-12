@@ -91,8 +91,22 @@ async def test_climate_speeds_one_to_eight(hass, loaded59):
     await hass.async_block_till_done()  # let the echo land before the next push
     assert ch["cloud"].sent == [(p.SPEED, 8)]
     assert hass.states.get(CLIMATE).attributes["fan_mode"] == "8"
-    # Turbo reports 9: not a selectable speed.
+    # Turbo reports 9: shown, but not a selectable speed.
     ch["cloud"].push({p.MODE: 4, p.SPEED: 9})
+    await hass.async_block_till_done()
+    assert hass.states.get(CLIMATE).attributes["fan_mode"] == "9"
+    assert "9" not in hass.states.get(CLIMATE).attributes["fan_modes"]
+
+
+async def test_auto_on_speed_nine_shows_it(hass, loaded59):
+    # Bedroom 2026-11-13: «auto» picked 9 with turbo off; HA showed no speed, the panel a blank, the night guard saw 0.
+    _, ch = loaded59
+    ch["cloud"].push({p.MODE: 2, p.SPEED: 9})
+    await hass.async_block_till_done()
+    state = hass.states.get(CLIMATE)
+    assert state.attributes["preset_mode"] == "auto"
+    assert state.attributes["fan_mode"] == "9"
+    ch["cloud"].push({p.MODE: 5, p.SPEED: 0})  # ventilation reports 0: no speed
     await hass.async_block_till_done()
     assert hass.states.get(CLIMATE).attributes["fan_mode"] is None
 

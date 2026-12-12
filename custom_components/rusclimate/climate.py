@@ -108,9 +108,11 @@ class BreezerClimate(RusclimateEntity, ClimateEntity, RestoreEntity):
 
     @property
     def fan_mode(self) -> str | None:
-        # Turbo reports speed_max + 1, ventilation and off report 0: not user-selectable speeds.
+        # The speed the device reports, speed_max + 1 included: turbo runs on it, and the ASP-200S's own «auto» picks it
+        # too (bedroom 2026-11-13: mode 2, speed 9, turbo false), which hiding it left blank on the panel and unseen by
+        # the night guard. Not in fan_modes: whether manual accepts it is unproven. Ventilation and off report 0: none.
         speed = self.state_data.get(p.SPEED)
-        return str(speed) if speed is not None and p.SPEED_MIN <= speed <= self._speed_max else None
+        return str(speed) if speed is not None and p.SPEED_MIN <= speed <= self._speed_max + 1 else None
 
     @property
     def current_temperature(self) -> float | None:

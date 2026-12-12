@@ -56,12 +56,13 @@ async def test_presets_speed_and_temperature_commands(hass, loaded):
     assert local.sent == [(p.MODE, 4), (p.SPEED, 5), (p.TARGET_TEMPERATURE, 15.0), (p.MODE, 0)]
 
 
-async def test_turbo_speed_is_not_a_fan_mode_and_end_is_throttled(hass, loaded, freezer):
+async def test_turbo_speed_is_shown_and_end_is_throttled(hass, loaded, freezer):
     _, ch = loaded
     local = ch["local"]
-    local.push({p.MODE: 4, p.SPEED: 8, p.TURBO_TIME: 900})
+    local.push({p.MODE: 4, p.SPEED: 8, p.TURBO_TIME: 900})  # this profile's speed_max is 7: turbo is 8
     await hass.async_block_till_done()
-    assert hass.states.get(CLIMATE).attributes["fan_mode"] is None
+    assert hass.states.get(CLIMATE).attributes["fan_mode"] == "8"
+    assert "8" not in hass.states.get(CLIMATE).attributes["fan_modes"]
     end = hass.states.get("sensor.office_breezer_turbo_ends")
     first = datetime.fromisoformat(end.state)
     written = end.last_updated
