@@ -488,3 +488,86 @@ async def test_echo_timeout_cannot_extend_mode_deadline(chans, fast_retry, monke
     await b.send(p.MODE, 1)
     await b.stop()
     assert not cloud.sent
+
+
+@pytest.mark.parametrize("cached", [p.Mode.AUTO, p.Mode.OFF])
+async def test_pre_command_snapshot_cannot_cancel_off_on_failover(chans, cached):
+    local, cloud = chans
+    local.echo = False
+    b = await make(r.ConnMode.AUTO, local, cloud)
+    local.set_up(True)
+    cloud.set_up(True)
+    local.push(mode=p.Mode.MANUAL)
+    cloud.push(mode=cached)
+    pending = asyncio.create_task(b.send(p.MODE, p.Mode.OFF))
+    await asyncio.sleep(0)
+    assert local.sent == [(p.MODE, p.Mode.OFF)]
+    local.set_up(False)
+    await pending
+    await b.stop()
+    assert cloud.sent == [(p.MODE, p.Mode.OFF)]
+
+
+@pytest.mark.parametrize("via_cloud", [False, True])
+async def test_external_preset_cancels_pending_speed_fallback(chans, via_cloud):
+    local, cloud = chans
+    local.echo = False
+    b = await make(r.ConnMode.AUTO, local, cloud)
+    local.set_up(True)
+    cloud.set_up(True)
+    local.push(mode=p.Mode.MANUAL, speed=1)
+    pending = asyncio.create_task(b.send(p.SPEED, 4))
+    await asyncio.sleep(0)
+    (cloud if via_cloud else local).push(mode=p.Mode.AUTO, speed=3)
+    await pending
+    assert not cloud.sent
+    assert b.state[p.MODE] == p.Mode.AUTO
+
+
+async def test_switch_to_manual_does_not_confirm_the_requested_speed(chans):
+    local, cloud = chans
+    local.echo = False
+    b = await make(r.ConnMode.AUTO, local, cloud)
+    local.set_up(True)
+    cloud.set_up(True)
+    local.push(mode=p.Mode.AUTO, speed=1)
+    pending = asyncio.create_task(b.send(p.SPEED, 4))
+    await asyncio.sleep(0)
+    local.push(mode=p.Mode.MANUAL)
+    await pending
+    assert cloud.sent == [(p.SPEED, 4)]
+
+
+async def test_live_cloud_speed_echo_updates_state_without_sending_twice(chans):
+    local, cloud = chans
+    local.echo = False
+    b = await make(r.ConnMode.AUTO, local, cloud)
+    local.set_up(True)
+    cloud.set_up(True)
+    local.push(mode=p.Mode.MANUAL, speed=1)
+    pending = asyncio.create_task(b.send(p.SPEED, 4))
+    await asyncio.sleep(0)
+    cloud.push(speed=4)
+    await pending
+    assert not cloud.sent
+    assert b.state[p.SPEED] == 4
+
+
+@pytest.mark.parametrize("retained_first", [False, True])
+async def test_only_live_mode_report_confirms_a_write(chans, fast_retry, retained_first):
+    _, cloud = chans
+    cloud.echo = False
+    b = await make(r.ConnMode.CLOUD, None, cloud)
+    cloud.set_up(True)
+    if retained_first:
+        cloud._emit({p.MODE: p.Mode.MANUAL}, stamp=0.0)
+    await b.send(p.MODE, p.Mode.MANUAL)
+    if not retained_first:
+        cloud._emit({p.MODE: p.Mode.MANUAL}, stamp=0.0)
+    await asyncio.sleep(0.06)
+    retries = b.mode_retries
+    cloud.push(mode=p.Mode.MANUAL)  # same value, but now received live
+    await asyncio.sleep(0.06)
+    await b.stop()
+    assert retries > 0
+    assert b.mode_retries == retries

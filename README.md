@@ -150,7 +150,7 @@ automation:
 The device announces itself over mDNS; its UDP port and X25519 key change on every reboot, so the
 integration follows the announcements and reconnects. The local session (X25519 + AES-CBC, built on
 [pysyncleo](https://github.com/DeKaN/pysyncleo)) and the cloud MQTT session both push state. In Auto,
-the second channel can fill gaps and confirm a pending mode change. When switching channels, the
+the second channel can fill gaps and confirm pending commands. When switching channels, the
 integration compares reports for each parameter. A retained MQTT message cannot replace a live reading.
 
 Thanks to [@shevchenko-i](https://github.com/shevchenko-i) for adding ASP-200S support, testing it
