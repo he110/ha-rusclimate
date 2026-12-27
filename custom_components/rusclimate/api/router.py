@@ -26,6 +26,7 @@ ECHO_TIMEOUT = 3.0
 Listener = Callable[[set[str]], None]
 
 CONNECTION_KEY = "_connection"  # pseudo-key notified when the active channel changes
+CLOUD_CONNECTION_KEY = "_cloud_connection"  # cloud-only controls also need updates while local is active
 
 
 class ConnMode(StrEnum):
@@ -114,6 +115,21 @@ class Breezer:
             if self._echo.get(key, (None, None))[1] is fut:
                 del self._echo[key]
 
+    async def command(self, key: str, value: Any) -> None:
+        """Fire a one-shot command that the device does not echo back as state (a reset leaves
+        the percentages where they were), so there is no echo to wait for. A command the active channel
+        cannot carry (``expendables`` over UDP) goes through the other one."""
+        primary = self._active
+        if primary is None:
+            raise NotAvailable
+        try:
+            await self._send_via(primary, key, value)
+        except ChannelError:
+            if not (fallback := self._fallback_for(primary)):
+                raise
+            self.fallback_sends += 1
+            await self._send_via(fallback, key, value)
+
     def _fallback_for(self, channel: Channel) -> Channel | None:
         if self.mode is not ConnMode.AUTO:
             return None
@@ -134,7 +150,10 @@ class Breezer:
         self._apply(changes)
 
     def _on_channel_state(self, channel: Channel) -> None:
+        previous = self._active
         self._reselect()
+        if channel is self.cloud and self._active is previous:
+            self._notify({CLOUD_CONNECTION_KEY})
 
     def _reselect(self) -> None:
         new = next((c for c in self.channels if c.available), None)

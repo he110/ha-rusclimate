@@ -5,6 +5,7 @@ from homeassistant.components.climate import HVACMode
 from homeassistant.const import STATE_UNAVAILABLE
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import device_registry as dr
+from homeassistant.helpers.state import async_reproduce_state
 
 from custom_components.rusclimate.api import params as p
 from custom_components.rusclimate.const import DOMAIN
@@ -56,12 +57,29 @@ async def test_presets_speed_and_temperature_commands(hass, loaded):
     assert local.sent == [(p.MODE, 4), (p.SPEED, 5), (p.TARGET_TEMPERATURE, 15.0), (p.MODE, 0)]
 
 
-async def test_turbo_speed_is_not_a_fan_mode_and_end_is_throttled(hass, loaded, freezer):
+@pytest.mark.parametrize(("mode", "preset", "speed"), [(4, "turbo", 8), (3, "night", 1)])
+async def test_restore_preset_scene_without_setting_speed(hass, loaded, mode, preset, speed):
+    _, ch = loaded
+    local = ch["local"]
+    local.push({p.MODE: mode, p.SPEED: speed})
+    await hass.async_block_till_done()
+    saved = hass.states.get(CLIMATE)
+    local.push({p.MODE: 1, p.SPEED: 2})
+    await hass.async_block_till_done()
+    await async_reproduce_state(hass, saved)
+    await hass.async_block_till_done()
+    assert all(key != p.SPEED for key, _ in local.sent)
+    assert hass.states.get(CLIMATE).attributes["preset_mode"] == preset
+    assert saved.attributes["fan_mode"] is None
+    assert saved.attributes["current_fan_speed"] == speed
+    assert "8" not in saved.attributes["fan_modes"]
+
+
+async def test_turbo_end_is_throttled(hass, loaded, freezer):
     _, ch = loaded
     local = ch["local"]
     local.push({p.MODE: 4, p.SPEED: 8, p.TURBO_TIME: 900})
     await hass.async_block_till_done()
-    assert hass.states.get(CLIMATE).attributes["fan_mode"] is None
     end = hass.states.get("sensor.office_breezer_turbo_ends")
     first = datetime.fromisoformat(end.state)
     written = end.last_updated
