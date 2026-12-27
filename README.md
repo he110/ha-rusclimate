@@ -12,8 +12,11 @@ Control Rusclimate devices managed by the **Hommyn** app (Ballu, Electrolux and 
 Rusclimate) directly from Home Assistant: over your **local network**, through the **vendor cloud**,
 or both with automatic fallback.
 
-The first supported device is the **Ballu ONEAIR ASP-100 / Electrolux EASP-100** breezer
-(Hommyn device type 69).
+Supported devices:
+
+- **Ballu ONEAIR ASP-100 / Electrolux EASP-100** breezer (Hommyn device type 69) — local and cloud.
+- **Ballu ONEAIR ASP-200S** breezer (Hommyn device type 59) — local and cloud, see
+  [Entities (ASP-200S)](#entities-asp-200s).
 
 [Русская версия](README.ru.md)
 
@@ -36,7 +39,7 @@ The first supported device is the **Ballu ONEAIR ASP-100 / Electrolux EASP-100**
 
 | Entity | What it does |
 |---|---|
-| Climate | On/off, presets (manual, night, turbo, ventilation; auto only when a CO₂ sensor is fitted), fan speed 1–7, heater set point 5–25 °C. Switching on restores the last mode, like the app. |
+| Climate | On/off, presets (manual, night, turbo, ventilation; auto only when a CO₂ sensor is fitted), fan speed 1–7, heater set point 5–25 °C. The read-only `current_fan_speed` attribute also shows 8 in turbo. Switching on restores the last mode, like the app. |
 | Supply air temperature | Air temperature after the heater |
 | CO₂ | Only available when the optional sensor is fitted |
 | Filter | Remaining filter resource, % |
@@ -46,6 +49,26 @@ The first supported device is the **Ballu ONEAIR ASP-100 / Electrolux EASP-100**
 | Problem | On when the device reports an error code |
 | Connection | Which channel carries the device now: local, cloud or offline (diagnostic) |
 | Signal strength | Wi-Fi RSSI (diagnostic, disabled by default) |
+
+## Entities (ASP-200S)
+
+The same climate, supply air temperature, CO₂, filter, turbo, button sound, backlight, problem,
+connection and signal entities as the ASP-100, with these differences:
+
+| Entity | What it does |
+|---|---|
+| Climate | Fan speed 1–8. The read-only `current_fan_speed` attribute also shows 9 in turbo and auto. Setting a speed in auto switches the device to manual. |
+| PM2.5 | Particulate matter, µg/m³ |
+| Pre-filter | Remaining pre-filter resource, % (the main filter is **Filter**) |
+| Ionizer, UV lamp | Air purification switches |
+| Damper | On = open (the device's own flag is the inverse); available **in manual mode only** — in the other modes the device drives the damper itself and ignores the command |
+| Damper position | Open / closed (recirculation), in **every** mode — including the ones where the device drives the damper |
+| Reset filter, Reset pre-filter | Reset the wear counter after a filter change. Available only when the device is online in the cloud (Auto or Cloud mode). |
+
+There is no Sound select: the ambient sounds are not verified on this model.
+
+On both models, `fan_mode` reports a speed only in manual mode. This keeps Home Assistant from
+overriding a preset when it restores a scene. Use `current_fan_speed` to read the speed in other modes.
 
 ## Requirements
 
@@ -108,6 +131,12 @@ automation:
 - Download diagnostics from the device page when reporting an issue.
 
 ## Known limitations
+
+- **ASP-200S, local channel:** the handshake, the state dump and pushed changes are verified on
+  module firmware 1.21, and one write (button sound); writes of mode, speed, ionizer, UV and damper
+  over UDP are not verified yet — in Auto an unechoed write is retried through the cloud. Over the
+  cloud: speed, modes, ionizer and damper verified; the UV lamp command and the ventilation preset
+  are not. The filter reset buttons always go through the cloud.
 
 - Night mode always runs at speed 1, as in the Hommyn app: the device has no separate night speed
   setting (checked on ASP-100, module firmware 1.38). Setting any speed leaves night mode.
