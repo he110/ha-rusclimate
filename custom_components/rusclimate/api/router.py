@@ -4,8 +4,8 @@ Auto prefers local and falls back to cloud; the idea comes from XiaoMi/ha_xiaomi
 online registry, device available if any channel is) and AlexxIT/YandexStation (drop to cloud the
 moment the local session dies, return when it is back).
 
-State rule: the active channel is the source of truth. A key the active channel never reports
-(cloud-only diagnostics such as RSSI latency) may still come from the other channel. On a switch
+State rule: the active channel is the source of truth. The other channel can fill gaps and
+confirm a pending mode change. On a switch
 the new channel's snapshot is taken only where it is newer than what we hold: otherwise, when the
 local session drops, the cloud's last report (possibly many minutes old) is shown as current, and
 an automation that restores a mode or speed sees nothing to change.
@@ -62,7 +62,7 @@ class Breezer:
         self._echo: dict[str, tuple[Any, asyncio.Future[None]]] = {}
         self.fallback_sends = 0
         self.mode_retries = 0
-        self._mode_gen = 0  # bumped by every mode write: a newer one ends an older one's retries
+        self._mode_gen = 0  # invalidates a write still awaiting its first send or fallback
         self._mode_retry: asyncio.Task[None] | None = None
         for channel in self.channels:
             channel.bind(self._on_update, self._on_channel_state)
@@ -85,9 +85,10 @@ class Breezer:
         self._reselect()
 
     async def stop(self) -> None:
-        if self._mode_retry is not None:
-            self._mode_retry.cancel()
-            self._mode_retry = None
+        retry = self._mode_retry
+        self._end_mode_request()
+        if retry is not None:
+            await asyncio.gather(retry, return_exceptions=True)
         for channel in self.channels:
             await channel.stop()
         for _, fut in self._echo.values():
@@ -98,38 +99,43 @@ class Breezer:
         self._listeners.append(listener)
         return lambda: self._listeners.remove(listener)
 
+    def _finish_echo(self, key: str) -> None:
+        if (pending := self._echo.pop(key, None)) and not pending[1].done():
+            pending[1].set_result(None)
+
+    def _end_mode_request(self) -> None:
+        """Invalidate the initial send, the fallback and any scheduled retries together."""
+        self._mode_gen += 1
+        self._finish_echo(p.MODE)
+        if self._mode_retry is not None:
+            self._mode_retry.cancel()
+            self._mode_retry = None
+
     async def send(self, key: str, value: Any) -> None:
         """Write one parameter. In Auto, a write the device does not echo back within
         ECHO_TIMEOUT is retried once through the other channel. A mode the device has not taken
         by then is sent again in the background (MODE_RETRY_EVERY, up to MODE_RETRY_FOR)."""
+        # Choosing a speed also selects manual mode.
+        if key in (p.MODE, p.SPEED):
+            self._end_mode_request()
+            self._finish_echo(p.SPEED)
         if key != p.MODE:
             await self._send_once(key, value)
             return
-        self._mode_gen += 1
         gen = self._mode_gen
-        if self._mode_retry is not None:
-            self._mode_retry.cancel()
-            self._mode_retry = None
-        before = self.state.get(p.MODE)
-        await self._send_once(key, value)
-        if self.state.get(p.MODE) != value and gen == self._mode_gen:
-            self._mode_retry = asyncio.get_running_loop().create_task(self._retry_mode(value, gen, before))
-
-    async def _retry_mode(self, value: Any, gen: int, before: Any) -> None:
-        """Send the mode again until the device takes it. Stops at once if another mode write comes, or if the
-        device reports a mode other than the one it had (a person on the device or in the Hommyn app)."""
         loop = asyncio.get_running_loop()
         deadline = loop.time() + MODE_RETRY_FOR
-        while loop.time() < deadline:
-            await asyncio.sleep(MODE_RETRY_EVERY)
-            if gen != self._mode_gen:
-                return
-            now = self.state.get(p.MODE)
-            if now == value:
-                return
-            if now != before:
-                _LOGGER.info("Mode %r not retried: the device went to %r meanwhile", value, now)
-                return
+        await self._send_once(key, value, deadline)
+        if self.state.get(p.MODE) != value and gen == self._mode_gen and loop.time() < deadline:
+            self._mode_retry = loop.create_task(self._retry_mode(value, gen, deadline))
+
+    async def _retry_mode(self, value: Any, gen: int, deadline: float) -> None:
+        """Retry only while this request is current and inside its original time window."""
+        loop = asyncio.get_running_loop()
+        while (remaining := deadline - loop.time()) > 0:
+            await asyncio.sleep(min(MODE_RETRY_EVERY, remaining))
+            if gen != self._mode_gen or loop.time() >= deadline:
+                break
             channel = self._active
             if channel is None:
                 continue
@@ -142,7 +148,7 @@ class Breezer:
         if gen == self._mode_gen and self.state.get(p.MODE) != value:
             _LOGGER.warning("Mode %r not taken within %.0f s", value, MODE_RETRY_FOR)
 
-    async def _send_once(self, key: str, value: Any) -> None:
+    async def _send_once(self, key: str, value: Any, deadline: float | None = None) -> None:
         primary = self._active
         if primary is None:
             raise NotAvailable
@@ -156,7 +162,10 @@ class Breezer:
             try:
                 await self._send_via(primary, key, value)
             except ChannelError:
-                if not (fallback := self._fallback_for(primary)):
+                if fut.done():
+                    return
+                fallback = self._fallback_for(primary)
+                if fallback is None or (deadline is not None and loop.time() >= deadline):
                     raise
                 self.fallback_sends += 1
                 await self._send_via(fallback, key, value)
@@ -166,6 +175,8 @@ class Breezer:
             try:
                 await asyncio.wait_for(asyncio.shield(fut), ECHO_TIMEOUT)
             except TimeoutError:
+                if fut.done() or (deadline is not None and loop.time() >= deadline):
+                    return
                 if fallback := self._fallback_for(primary):
                     _LOGGER.info("No echo for %s via %s, retrying via %s", key, primary.name, fallback.name)
                     self.fallback_sends += 1
@@ -203,9 +214,14 @@ class Breezer:
     def _on_update(self, channel: Channel, changes: dict[str, Any]) -> None:
         active = self._active
         if channel is not active:
-            # Only fill in keys the active channel does not know about.
+            # A live mode report can confirm a fallback write even with local still active.
             known = active.snapshot if active is not None else {}
-            changes = {k: v for k, v in changes.items() if k not in known}
+            waiting = p.MODE in self._echo or (self._mode_retry is not None and not self._mode_retry.done())
+            changes = {
+                k: v
+                for k, v in changes.items()
+                if k not in known or (k == p.MODE and waiting and channel.stamps[k] > 0)
+            }
         if changed := self._merge(changes, channel):
             self._notify(changed)
 
@@ -238,10 +254,14 @@ class Breezer:
                 continue
             changed.add(key)
             self.state[key] = value
-            if key == p.MODE and value != p.Mode.OFF:
-                self.last_on_mode = value
-            if (pending := self._echo.get(key)) and pending[0] == value and not pending[1].done():
-                pending[1].set_result(None)
+            if key == p.MODE:
+                # React to the transition itself: the mode can change back between retry ticks.
+                if stamp > 0:
+                    self._end_mode_request()
+                if value != p.Mode.OFF:
+                    self.last_on_mode = value
+            elif (pending := self._echo.get(key)) and pending[0] == value:
+                self._finish_echo(key)
         return changed
 
     def _notify(self, changed: set[str]) -> None:

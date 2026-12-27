@@ -367,3 +367,124 @@ async def test_stop_cancels_a_running_retry(fast_retry):
     n = len(local.sent)
     await _settle(b)
     assert len(local.sent) == n
+
+
+@pytest.mark.parametrize("reported", [1, 2])
+async def test_mode_change_then_off_between_ticks_cancels_retry(fast_retry, reported):
+    local = FakeChannel("local", echo=False)
+    b = await make(r.ConnMode.LOCAL, local, None)
+    local.set_up(True)
+    local.push(mode=0)
+    await b.send(p.MODE, 2)
+    local.push(mode=reported)  # user chose manual, or auto was accepted
+    local.push(mode=0)  # off again before the first retry
+    await asyncio.sleep(0.06)
+    await b.stop()
+    assert local.sent == [(p.MODE, 2)]
+
+
+async def test_speed_command_supersedes_ignored_night_mode(fast_retry):
+    local = DeafFor("local", deaf=1)
+    b = await make(r.ConnMode.LOCAL, local, None)
+    local.set_up(True)
+    local.push(mode=1, speed=1)
+    await b.send(p.MODE, 3)
+    await b.send(p.SPEED, 4)
+    await asyncio.sleep(0.06)
+    await b.stop()
+    assert local.sent == [(p.MODE, 3), (p.SPEED, 4)]
+    assert b.state[p.MODE] == 1
+
+
+async def test_fallback_echo_cancels_retries_even_while_local_is_active(chans, fast_retry):
+    local, cloud = chans
+    local.echo = False
+    b = await make(r.ConnMode.AUTO, local, cloud)
+    local.set_up(True)
+    cloud.set_up(True)
+    local.push(mode=0)
+    cloud.push(mode=2)  # the fallback echo will repeat the cloud's last value
+    await b.send(p.MODE, 2)
+    await asyncio.sleep(0.06)
+    await b.stop()
+    assert cloud.sent == [(p.MODE, 2)]
+    assert local.sent == [(p.MODE, 2)]
+    assert b.state[p.MODE] == 2
+
+
+@pytest.mark.parametrize("fail", [False, True])
+@pytest.mark.parametrize("older_key", [p.MODE, p.SPEED])
+async def test_off_supersedes_mode_or_speed_during_send_or_echo_wait(chans, fail, older_key):
+    local, cloud = chans
+    b = await make(r.ConnMode.AUTO, local, cloud)
+    local.set_up(True)
+    cloud.set_up(True)
+    local.push(mode=0)
+    release = asyncio.Event()
+    started = asyncio.Event()
+
+    async def send(key, value):
+        if value == 2:
+            started.set()
+            await release.wait()
+            if fail:
+                raise ChannelError("down")
+
+    local.send = send
+    older = asyncio.create_task(b.send(older_key, 2))
+    await started.wait()
+    if not fail:
+        release.set()
+        await asyncio.sleep(0)  # the older send is waiting for its echo
+    await b.send(p.MODE, 0)
+    release.set()
+    await older
+    await b.stop()
+    assert not cloud.sent
+
+
+async def test_stop_during_send_cannot_start_retries(chans, fast_retry):
+    _, cloud = chans
+    b = await make(r.ConnMode.CLOUD, None, cloud)
+    cloud.set_up(True)
+    cloud.push(mode=0)
+    started = asyncio.Event()
+    release = asyncio.Event()
+
+    async def publish(key, value):
+        started.set()
+        await release.wait()
+
+    cloud.send = publish
+    pending = asyncio.create_task(b.send(p.MODE, 1))
+    await started.wait()
+    await b.stop()
+    release.set()
+    await pending
+    await asyncio.sleep(0.06)
+    assert b.mode_retries == 0
+
+
+async def test_retry_cannot_send_after_deadline(fast_retry, monkeypatch):
+    monkeypatch.setattr(r, "MODE_RETRY_FOR", 0.01)  # expires while waiting for the first retry
+    local = FakeChannel("local", echo=False)
+    b = await make(r.ConnMode.LOCAL, local, None)
+    local.set_up(True)
+    local.push(mode=0)
+    await b.send(p.MODE, 1)
+    await asyncio.sleep(0.06)
+    await b.stop()
+    assert local.sent == [(p.MODE, 1)]
+
+
+async def test_echo_timeout_cannot_extend_mode_deadline(chans, fast_retry, monkeypatch):
+    monkeypatch.setattr(r, "MODE_RETRY_FOR", 0.01)  # less than the 50 ms echo timeout
+    local, cloud = chans
+    local.echo = False
+    b = await make(r.ConnMode.AUTO, local, cloud)
+    local.set_up(True)
+    cloud.set_up(True)
+    local.push(mode=0)
+    await b.send(p.MODE, 1)
+    await b.stop()
+    assert not cloud.sent
