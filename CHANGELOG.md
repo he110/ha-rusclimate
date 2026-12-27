@@ -2,25 +2,37 @@
 
 ## Unreleased
 
-- New: **Ballu ONEAIR ASP-200S** (Hommyn device type 59), local and cloud. Fan speed 1–8, PM2.5 and
-  pre-filter sensors, ionizer, UV lamp and damper switches; the damper is available in manual mode
-  only, where the device accepts it. The Sound select is not created for this model.
-- Device types are described by a per-type profile (`const.PROFILES`).
-- Fix: the ASP-200S damper switch was inverted — the device reports `damper: true` when the damper is
-  closed. The switch now reads on = open and sends accordingly.
-- New: **Damper position** binary sensor (ASP-200S), open or closed in every mode; the damper switch
-  stays available in manual only.
-- New: **Reset filter** / **Reset pre-filter** buttons (ASP-200S), as in the Hommyn app.
-- The read-only `current_fan_speed` climate attribute includes turbo speed 8 on ASP-100 and
-  speed 9 in auto and turbo on ASP-200S. Both models report `fan_mode` only in manual mode
-  so that restoring a scene preserves the selected preset.
-- Entity icons (`icons.json`): presets, fan speeds, switches and sensors.
-- Fix: when the local session dropped, the cloud's older state was shown as current. Each channel
-  now stamps what it reports, and a channel switch takes only what is newer.
-- Fix: a mode write the device did not echo (it ignores them for a while after a power change) is
-  resent every 5 s for up to a minute.
-- Fix: the heater flag is read as the low bit of `program_data/0`; a breezer reporting `0x51` there
-  lost its target temperature.
+### Ballu ONEAIR ASP-200S
+
+- Added local UDP and cloud support for Hommyn device type 59, with fan speeds 1–8, PM2.5 and
+  pre-filter sensors, and switches for the ionizer and UV lamp.
+- The damper switch is available in manual mode (on = open). A separate sensor shows the damper
+  position in every mode.
+- Reset the filter and pre-filter counters separately after replacement. These buttons require
+  cloud connectivity and are unavailable in Local only mode.
+
+### Changes for existing users
+
+- **Check speed automations:** `fan_mode` now reports a speed only in manual mode on both models.
+  This prevents scene restoration from overriding presets or requesting an unsupported speed.
+  To read the actual speed, use `current_fan_speed` (a number instead of a string). It includes
+  speed 8 in ASP-100 turbo and speed 9 in ASP-200S auto and turbo.
+- Added icons for climate presets, fan speeds, switches, sensors and buttons.
+
+### Fixes
+
+- Switching between local and cloud connections preserves the latest reading for each parameter.
+  Retained MQTT messages cannot overwrite live readings.
+- If the device ignores a power or preset change, the integration retries every 5 seconds for up to
+  a minute. A reported mode change or a new mode or speed command stops pending retries.
+- The target temperature stays available when the heater flag includes additional bits, as seen
+  after a power loss on an ASP-200S.
+
+### Thanks
+
+Thank you [@shevchenko-i](https://github.com/shevchenko-i) for implementing and testing ASP-200S
+support on three units ([#1](https://github.com/he110/ha-rusclimate/pull/1)) and contributing the
+channel, mode retry and heater fixes ([#2](https://github.com/he110/ha-rusclimate/pull/2)).
 
 ## 0.2.0
 

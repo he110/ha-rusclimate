@@ -26,10 +26,13 @@ Supported devices:
   and the vendor's MQTT cloud. Both deliver changes within a fraction of a second.
 - **Connection mode per device:**
   - **Auto** (default) — local first; if the local session drops, commands and state switch to the
-    cloud at once and come back when the local channel recovers. A command that is not confirmed by
-    the device within 3 seconds is retried once through the other channel.
+    cloud at once and come back when the local channel recovers. If the device does not confirm a
+    change within 3 seconds, the integration tries the other channel once if available.
   - **Local only** — never talks to the cloud; works without internet.
   - **Cloud only** — for devices on another network.
+- Some breezers briefly ignore power or preset commands after a power change. In all connection
+  modes, the integration retries an unconfirmed mode change every 5 seconds for up to a minute.
+  A mode change reported by the device or a new mode or speed command stops these retries.
 - The Hommyn app keeps working alongside Home Assistant.
 - Devices on your network are discovered automatically.
 - If a device has not been reachable over the local network for 30 minutes, a warning appears in
@@ -67,8 +70,9 @@ connection and signal entities as the ASP-100, with these differences:
 
 There is no Sound select: the ambient sounds are not verified on this model.
 
-On both models, `fan_mode` reports a speed only in manual mode. This keeps Home Assistant from
-overriding a preset when it restores a scene. Use `current_fan_speed` to read the speed in other modes.
+**Upgrading from 0.2.0:** On both models, `fan_mode` reports a speed only in manual mode. This keeps
+Home Assistant from overriding a preset when restoring a scene. If an automation reads the speed in
+other modes, use `current_fan_speed` (a number) instead of `fan_mode` (a string).
 
 ## Requirements
 
@@ -145,9 +149,12 @@ automation:
 
 The device announces itself over mDNS; its UDP port and X25519 key change on every reboot, so the
 integration follows the announcements and reconnects. The local session (X25519 + AES-CBC, built on
-[pysyncleo](https://github.com/DeKaN/pysyncleo)) and the cloud MQTT session both push state; in Auto
-the active channel is the source of truth and the other one fills in only what the active channel does
-not report (for example Wi-Fi latency from the cloud).
+[pysyncleo](https://github.com/DeKaN/pysyncleo)) and the cloud MQTT session both push state. In Auto,
+the second channel can fill gaps and confirm a pending mode change. When switching channels, the
+integration compares reports for each parameter. A retained MQTT message cannot replace a live reading.
+
+Thanks to [@shevchenko-i](https://github.com/shevchenko-i) for adding ASP-200S support, testing it
+on three units and improving how the integration handles connection and power changes.
 
 Thanks to the community in [Hommyn/local_mqtt#1](https://github.com/Hommyn/local_mqtt/issues/1),
 [DeKaN/pysyncleo](https://github.com/DeKaN/pysyncleo), [DeKaN/ha-syncleo](https://github.com/DeKaN/ha-syncleo)
