@@ -108,7 +108,9 @@ class BreezerClimate(RusclimateEntity, ClimateEntity, RestoreEntity):
 
     @property
     def fan_mode(self) -> str | None:
-        # HA replays fan_mode when restoring scenes, so it must be selectable.
+        # HA restores fan_mode after the preset. A speed command would cancel auto or night.
+        if self._mode != p.Mode.MANUAL:
+            return None
         speed = self.state_data.get(p.SPEED)
         return str(speed) if speed is not None and p.SPEED_MIN <= speed <= self._speed_max else None
 
@@ -116,7 +118,9 @@ class BreezerClimate(RusclimateEntity, ClimateEntity, RestoreEntity):
     def extra_state_attributes(self) -> dict[str, int | None]:
         # Turbo and ASP-200S auto can run one step above the manual range.
         speed = self.state_data.get(p.SPEED)
-        if speed is not None and not p.SPEED_MIN <= speed <= self._speed_max + 1:
+        if self._mode in (p.Mode.OFF, p.Mode.VENTILATION) or (
+            speed is not None and not p.SPEED_MIN <= speed <= self._speed_max + 1
+        ):
             speed = None
         return {"current_fan_speed": speed}
 

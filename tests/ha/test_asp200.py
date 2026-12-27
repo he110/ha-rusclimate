@@ -94,32 +94,42 @@ async def test_climate_speeds_one_to_eight(hass, loaded59):
     )
     await hass.async_block_till_done()  # let the echo land before the next push
     assert ch["cloud"].sent == [(p.SPEED, 8)]
+    ch["cloud"].push({p.MODE: 1})  # The device switches to manual on a speed command.
+    await hass.async_block_till_done()
     assert hass.states.get(CLIMATE).attributes["fan_mode"] == "8"
     assert hass.states.get(CLIMATE).attributes["current_fan_speed"] == 8
 
 
-@pytest.mark.parametrize(("mode", "preset"), [(2, "auto"), (4, "turbo")])
-async def test_restore_scene_without_setting_speed_nine(hass, loaded59, mode, preset):
+@pytest.mark.parametrize(
+    ("updates", "preset", "speed"),
+    [
+        ({}, "auto", 1),  # live snapshot: setting even a valid speed exits auto
+        ({p.SPEED: 9}, "auto", 9),
+        ({p.MODE: 4, p.SPEED: 9}, "turbo", 9),
+        ({p.MODE: 4}, "turbo", 1),  # mode may arrive before the speed update
+    ],
+)
+async def test_restore_preset_scene_without_setting_speed(hass, loaded59, updates, preset, speed):
     _, ch = loaded59
     cloud = ch["cloud"]
-    cloud.push({p.MODE: mode, p.SPEED: 9})
+    cloud.push(updates)
     await hass.async_block_till_done()
     saved = hass.states.get(CLIMATE)
     cloud.push({p.MODE: 1, p.SPEED: 2})
     await hass.async_block_till_done()
     await async_reproduce_state(hass, saved)
     await hass.async_block_till_done()
+    assert all(key != p.SPEED for key, _ in cloud.sent)
     assert hass.states.get(CLIMATE).attributes["preset_mode"] == preset
     assert saved.attributes["fan_mode"] is None
-    assert saved.attributes["current_fan_speed"] == 9
+    assert saved.attributes["current_fan_speed"] == speed
     assert "9" not in saved.attributes["fan_modes"]
-    assert all(key != p.SPEED for key, _ in cloud.sent)
 
 
-@pytest.mark.parametrize("mode", [0, 5])
-async def test_zero_speed_clears_readout(hass, loaded59, mode):
+@pytest.mark.parametrize("updates", [{p.MODE: 0}, {p.MODE: 5}, {p.SPEED: 0}])
+async def test_stopped_fan_clears_speed(hass, loaded59, updates):
     _, ch = loaded59
-    ch["cloud"].push({p.MODE: mode, p.SPEED: 0})
+    ch["cloud"].push(updates)
     await hass.async_block_till_done()
     assert hass.states.get(CLIMATE).attributes["fan_mode"] is None
     assert hass.states.get(CLIMATE).attributes["current_fan_speed"] is None

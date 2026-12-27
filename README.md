@@ -67,6 +67,9 @@ connection and signal entities as the ASP-100, with these differences:
 
 There is no Sound select: the ambient sounds are not verified on this model.
 
+On both models, `fan_mode` reports a speed only in manual mode. This keeps Home Assistant from
+overriding a preset when it restores a scene. Use `current_fan_speed` to read the speed in other modes.
+
 ## Requirements
 
 - Home Assistant 2026.9 or newer.
