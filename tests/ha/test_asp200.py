@@ -1,5 +1,6 @@
 """Ballu ONEAIR ASP-200S (device type 59): local and cloud, speeds 1–8, PM2.5, pre-filter, purifier switches."""
 
+import asyncio
 from typing import Any
 
 import pytest
@@ -18,6 +19,8 @@ from .conftest import LINK, MAC, TOKEN
 from .test_config_flow import _no_setup
 
 CLIMATE = "climate.office_breezer"
+RESET_FILTER = "button.office_breezer_reset_filter"
+RESET_PREFILTER = "button.office_breezer_reset_pre_filter"
 
 # Retained snapshot from a live ASP-200S (module firmware 1.21), decoded.
 LIVE_STATE_59: dict[str, Any] = {
@@ -205,15 +208,36 @@ async def test_damper_position_is_known_in_every_mode(hass, loaded59):
     assert hass.states.get(position).state == "off"
 
 
-async def test_reset_buttons_send_one_command_and_do_not_wait_for_an_echo(hass, loaded59):
-    # A reset leaves the percentages as they were, so no state echo follows; the press must
-    # return at once instead of waiting out the echo timeout.
+async def test_reset_buttons_unavailable_in_local_mode(hass, channels):
+    entry = make_entry_59(ConnMode.LOCAL)
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    channels["local"].push(dict(LIVE_STATE_59))
+    channels["local"].set_up(True)
+    await hass.async_block_till_done()
+    assert hass.states.get(CLIMATE).state == HVACMode.FAN_ONLY
+    for entity in (RESET_FILTER, RESET_PREFILTER):
+        assert hass.states.get(entity).state == STATE_UNAVAILABLE
+
+
+async def test_reset_buttons_follow_cloud_while_local_stays_active(hass, loaded59):
     _, ch = loaded59
-    for entity, expected in (
-        ("button.office_breezer_reset_filter", [0, 100]),
-        ("button.office_breezer_reset_pre_filter", [100, 0]),
-    ):
-        assert hass.states.get(entity) is not None, entity
-        await hass.services.async_call("button", "press", {"entity_id": entity}, blocking=True)
-        assert ch["cloud"].sent[-1] == (p.EXPENDABLES, expected)
-    assert len(ch["cloud"].sent) == 2
+    ch["local"].push(dict(LIVE_STATE_59))
+    ch["local"].set_up(True)
+    await hass.async_block_till_done()
+    for online in (False, True):
+        ch["cloud"].set_up(online)
+        await hass.async_block_till_done()
+        assert hass.states.get("sensor.office_breezer_connection").state == "local"
+        for entity in (RESET_FILTER, RESET_PREFILTER):
+            assert (hass.states.get(entity).state != STATE_UNAVAILABLE) == online
+
+
+async def test_reset_buttons_send_one_command_and_do_not_wait_for_an_echo(hass, loaded59):
+    _, ch = loaded59
+    ch["cloud"].echo = False
+    # Resets have no guaranteed echo. Finish well before the router's 3 s timeout.
+    async with asyncio.timeout(1):
+        for entity in (RESET_FILTER, RESET_PREFILTER):
+            await hass.services.async_call("button", "press", {"entity_id": entity}, blocking=True)
+    assert ch["cloud"].sent == [(p.EXPENDABLES, [0, 100]), (p.EXPENDABLES, [100, 0])]

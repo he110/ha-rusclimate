@@ -63,7 +63,7 @@ connection and signal entities as the ASP-100, with these differences:
 | Ionizer, UV lamp | Air purification switches |
 | Damper | On = open (the device's own flag is the inverse); available **in manual mode only** — in the other modes the device drives the damper itself and ignores the command |
 | Damper position | Open / closed (recirculation), in **every** mode — including the ones where the device drives the damper |
-| Reset filter, Reset pre-filter | Buttons that reset the wear counter after a filter change, as in the Hommyn app (sent through the cloud) |
+| Reset filter, Reset pre-filter | Reset the wear counter after a filter change. Available only when the device is online in the cloud (Auto or Cloud mode). |
 
 There is no Sound select: the ambient sounds are not verified on this model.
 

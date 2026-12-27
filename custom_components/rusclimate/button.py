@@ -9,6 +9,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from .api import params as p
+from .api.router import CLOUD_CONNECTION_KEY
 from .const import CONF_DEVICE_TYPE, PROFILES
 from .entity import RusclimateEntity
 from .runtime import RusclimateConfigEntry
@@ -38,10 +39,16 @@ async def async_setup_entry(
 
 class RusclimateButton(RusclimateEntity, ButtonEntity):
     entity_description: RusclimateButtonDescription
+    _watch = frozenset({CLOUD_CONNECTION_KEY})
 
     def __init__(self, entry: RusclimateConfigEntry, description: RusclimateButtonDescription) -> None:
         super().__init__(entry, description.key)
         self.entity_description = description
+
+    @property
+    def available(self) -> bool:
+        cloud = self.breezer.cloud
+        return cloud is not None and cloud.available
 
     async def async_press(self) -> None:
         await self._send(p.EXPENDABLES, p.expendables_reset(self.entity_description.slot), command=True)

@@ -26,6 +26,7 @@ ECHO_TIMEOUT = 3.0
 Listener = Callable[[set[str]], None]
 
 CONNECTION_KEY = "_connection"  # pseudo-key notified when the active channel changes
+CLOUD_CONNECTION_KEY = "_cloud_connection"  # cloud-only controls also need updates while local is active
 
 
 class ConnMode(StrEnum):
@@ -149,7 +150,10 @@ class Breezer:
         self._apply(changes)
 
     def _on_channel_state(self, channel: Channel) -> None:
+        previous = self._active
         self._reselect()
+        if channel is self.cloud and self._active is previous:
+            self._notify({CLOUD_CONNECTION_KEY})
 
     def _reselect(self) -> None:
         new = next((c for c in self.channels if c.available), None)
