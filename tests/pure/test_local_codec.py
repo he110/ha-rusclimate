@@ -81,3 +81,18 @@ def test_firmware_comes_from_the_handshake_not_mdns():
     handshake = UdpCommand.from_bytes(bytes([0x00, 2, 0, 1, 21, 1]) + b"\x00" * 16)
     ch._on_frame(b"", handshake)
     assert ch.snapshot[p.FIRMWARE] == "1.21"
+
+
+def test_a_dropped_session_takes_its_snapshot_with_it():
+    # The next session's dump must reach the router in full; a value equal to the old session's would
+    # otherwise be swallowed as "no change" and the router would keep whatever it held meanwhile.
+    from pysyncleo.enums import ConnectionState
+
+    ch = local.LocalChannel("aabbccddeeff", "00" * 16, local.UdpHub(), lambda: 180)
+    seen = []
+    ch.bind(lambda _c, changes: seen.append(changes), lambda _c: None)
+    ch._emit({p.MODE: 1, p.SPEED: 8})
+    ch._on_conn_state(ConnectionState.DISCONNECTED)
+    assert ch.snapshot == {} and ch.stamps == {}
+    ch._emit({p.MODE: 1, p.SPEED: 8})
+    assert seen[-1] == {p.MODE: 1, p.SPEED: 8}

@@ -254,6 +254,7 @@ class LocalChannel(Channel):
         conn.unregister_state_callback(self._on_conn_state)
         conn.disconnect()
         self._hub.detach(conn)
+        self._forget()
         self._emit_state()
 
     def _on_frame(self, _payload: bytes, cmd: UdpCommand) -> None:
@@ -271,9 +272,12 @@ class LocalChannel(Channel):
             self.connects += 1
             self.last_connected = time.time()
             self._backoff = RECONNECT_MIN
-        elif state in (ConnectionState.DISCONNECTED, ConnectionState.NOT_CONNECTED) and self._running:
-            # pysyncleo gives up for good after a few failures; we keep trying with a backoff.
-            self._schedule_reconnect()
+        elif state in (ConnectionState.DISCONNECTED, ConnectionState.NOT_CONNECTED):
+            # The next session's dump must reach the router in full, not only where it differs.
+            self._forget()
+            if self._running:
+                # pysyncleo gives up for good after a few failures; we keep trying with a backoff.
+                self._schedule_reconnect()
         self._emit_state()
 
     def _schedule_reconnect(self) -> None:

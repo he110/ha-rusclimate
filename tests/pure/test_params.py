@@ -97,3 +97,11 @@ def test_expendables_reset_lists_leave_the_other_counter_alone():
     assert p.expendables_reset(1) == [0, 100]
     assert p.encode_cloud(p.EXPENDABLES, p.expendables_reset(1)) == "[0,100]"
     assert p.EXPENDABLES in p.WRITABLE
+
+
+def test_heater_flag_is_the_low_bit():
+    # Seen live on an ASP-200S after a power loss: program_data/0 "5101", heater working.
+    assert p.heater_installed({p.PROGRAM_DATA_0: bytes.fromhex("5101")}) is True
+    assert p.heater_installed({p.PROGRAM_DATA_0: bytes.fromhex("0101")}) is True
+    assert p.heater_installed({p.PROGRAM_DATA_0: bytes.fromhex("0001")}) is False
+    assert p.heater_installed({p.PROGRAM_DATA_0: b""}) is None
