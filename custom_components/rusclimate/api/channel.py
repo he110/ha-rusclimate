@@ -56,14 +56,15 @@ class Channel(ABC):
 
     def _emit(self, changes: dict[str, Any], *, stamp: float | None = None) -> None:
         now = time.monotonic() if stamp is None else stamp
+        if stamp is not None:
+            changes = {k: v for k, v in changes.items() if stamp >= self.stamps.get(k, 0.0)}
+        # A repeated value is fresh evidence after failover. Only the router can
+        # tell whether the value displayed by Home Assistant has changed.
         for key in changes:
             self.stamps[key] = now
-        changed = {k: v for k, v in changes.items() if self.snapshot.get(k, _MISSING) != v}
-        if not changed:
-            return
-        self.snapshot.update(changed)
-        if self._on_update:
-            self._on_update(self, changed)
+        self.snapshot.update(changes)
+        if changes and self._on_update:
+            self._on_update(self, changes)
 
     def _forget(self) -> None:
         """The connection is gone: what it reported is no longer this channel's word on the device."""
@@ -73,6 +74,3 @@ class Channel(ABC):
     def _emit_state(self) -> None:
         if self._on_state:
             self._on_state(self)
-
-
-_MISSING = object()

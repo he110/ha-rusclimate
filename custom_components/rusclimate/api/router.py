@@ -206,7 +206,8 @@ class Breezer:
             # Only fill in keys the active channel does not know about.
             known = active.snapshot if active is not None else {}
             changes = {k: v for k, v in changes.items() if k not in known}
-        self._apply(changes, channel)
+        if changed := self._merge(changes, channel):
+            self._notify(changed)
 
     def _on_channel_state(self, channel: Channel) -> None:
         previous = self._active
@@ -222,22 +223,20 @@ class Breezer:
         self._active = new
         changed = {CONNECTION_KEY}
         if new is not None:
-            newer = {
-                k: v for k, v in new.snapshot.items() if new.stamps.get(k, 0.0) > self._stamps.get(k, -1.0)
-            }
-            changed |= self._merge(newer, new)
+            changed |= self._merge(new.snapshot, new)
         self._notify(changed)
 
-    def _apply(self, changes: dict[str, Any], channel: Channel) -> None:
-        if changed := self._merge(changes, channel):
-            self._notify(changed)
-
     def _merge(self, changes: dict[str, Any], channel: Channel) -> set[str]:
-        for key in changes:
-            self._stamps[key] = channel.stamps.get(key, 0.0)
-        changed = {k for k, v in changes.items() if self.state.get(k, _MISSING) != v}
-        for key in changed:
-            value = changes[key]
+        changed = set()
+        for key, value in changes.items():
+            # Retained MQTT messages can arrive before or after a channel switch.
+            stamp = channel.stamps[key]
+            if stamp < self._stamps.get(key, 0.0):
+                continue
+            self._stamps[key] = stamp
+            if self.state.get(key, _MISSING) == value:
+                continue
+            changed.add(key)
             self.state[key] = value
             if key == p.MODE and value != p.Mode.OFF:
                 self.last_on_mode = value

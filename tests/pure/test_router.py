@@ -79,8 +79,42 @@ async def test_auto_prefers_local_and_falls_back(chans):
     local.set_up(False)
     # The cloud's speed 2 is older than local's 3: the switch must not present it as current.
     assert b.active is cloud and b.state[p.SPEED] == 3
-    cloud.push(speed=4)  # a live cloud report afterwards does count
-    assert b.state[p.SPEED] == 4
+    cloud.push(speed=2)  # new live report, even though the cloud snapshot already says 2
+    assert b.state[p.SPEED] == 2
+
+
+async def test_repeated_local_report_advances_freshness_without_notifying(chans):
+    local, cloud = chans
+    b = await make(r.ConnMode.AUTO, local, cloud)
+    local.set_up(True)
+    cloud.set_up(True)
+    local.push(speed=8)
+    cloud.push(speed=2)
+    seen = []
+    b.add_listener(seen.append)
+    local.push(speed=8)
+    assert seen == []
+    local.set_up(False)
+    assert b.state[p.SPEED] == 8
+    assert seen == [{r.CONNECTION_KEY}]
+
+
+@pytest.mark.parametrize("online_first", [False, True])
+async def test_cloud_reconnect_retained_snapshot_only_fills_gaps(chans, online_first):
+    local, cloud = chans
+    b = await make(r.ConnMode.AUTO, local, cloud)
+    local.set_up(True)
+    local.push(speed=8)
+    local.set_up(False)
+    if online_first:
+        cloud.set_up(True)
+    cloud._emit({p.SPEED: 2, p.RSSI: -40}, stamp=0.0)
+    if not online_first:
+        cloud.set_up(True)
+    assert b.state[p.SPEED] == 8
+    assert b.state[p.RSSI] == -40
+    cloud.push(speed=2)
+    assert b.state[p.SPEED] == 2
 
 
 async def test_fallback_keeps_the_newer_state_the_dying_channel_reported(chans):
