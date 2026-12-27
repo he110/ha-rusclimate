@@ -39,7 +39,7 @@ Supported devices:
 
 | Entity | What it does |
 |---|---|
-| Climate | On/off, presets (manual, night, turbo, ventilation; auto only when a CO₂ sensor is fitted), fan speed 1–7, heater set point 5–25 °C. Switching on restores the last mode, like the app. |
+| Climate | On/off, presets (manual, night, turbo, ventilation; auto only when a CO₂ sensor is fitted), fan speed 1–7, heater set point 5–25 °C. The read-only `current_fan_speed` attribute also shows 8 in turbo. Switching on restores the last mode, like the app. |
 | Supply air temperature | Air temperature after the heater |
 | CO₂ | Only available when the optional sensor is fitted |
 | Filter | Remaining filter resource, % |
@@ -57,7 +57,7 @@ connection and signal entities as the ASP-100, with these differences:
 
 | Entity | What it does |
 |---|---|
-| Climate | Fan speed 1–8 to choose; the current speed shows 9 too, since turbo and auto run on it. Setting a speed in auto switches the device to manual. |
+| Climate | Fan speed 1–8. The read-only `current_fan_speed` attribute also shows 9 in turbo and auto. Setting a speed in auto switches the device to manual. |
 | PM2.5 | Particulate matter, µg/m³ |
 | Pre-filter | Remaining pre-filter resource, % (the main filter is **Filter**) |
 | Ionizer, UV lamp | Air purification switches |

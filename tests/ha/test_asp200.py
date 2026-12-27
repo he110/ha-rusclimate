@@ -7,6 +7,7 @@ from homeassistant import config_entries
 from homeassistant.components.climate import HVACMode
 from homeassistant.const import STATE_UNAVAILABLE
 from homeassistant.data_entry_flow import FlowResultType
+from homeassistant.helpers.state import async_reproduce_state
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.rusclimate.api import params as p
@@ -91,24 +92,34 @@ async def test_climate_speeds_one_to_eight(hass, loaded59):
     await hass.async_block_till_done()  # let the echo land before the next push
     assert ch["cloud"].sent == [(p.SPEED, 8)]
     assert hass.states.get(CLIMATE).attributes["fan_mode"] == "8"
-    # Turbo reports 9: shown, but not a selectable speed.
-    ch["cloud"].push({p.MODE: 4, p.SPEED: 9})
-    await hass.async_block_till_done()
-    assert hass.states.get(CLIMATE).attributes["fan_mode"] == "9"
-    assert "9" not in hass.states.get(CLIMATE).attributes["fan_modes"]
+    assert hass.states.get(CLIMATE).attributes["current_fan_speed"] == 8
 
 
-async def test_auto_on_speed_nine_shows_it(hass, loaded59):
-    # Seen live: auto picked 9 with turbo off, and HA showed no fan mode at all.
+@pytest.mark.parametrize(("mode", "preset"), [(2, "auto"), (4, "turbo")])
+async def test_restore_scene_without_setting_speed_nine(hass, loaded59, mode, preset):
     _, ch = loaded59
-    ch["cloud"].push({p.MODE: 2, p.SPEED: 9})
+    cloud = ch["cloud"]
+    cloud.push({p.MODE: mode, p.SPEED: 9})
     await hass.async_block_till_done()
-    state = hass.states.get(CLIMATE)
-    assert state.attributes["preset_mode"] == "auto"
-    assert state.attributes["fan_mode"] == "9"
-    ch["cloud"].push({p.MODE: 5, p.SPEED: 0})  # ventilation reports 0: no speed
+    saved = hass.states.get(CLIMATE)
+    cloud.push({p.MODE: 1, p.SPEED: 2})
+    await hass.async_block_till_done()
+    await async_reproduce_state(hass, saved)
+    await hass.async_block_till_done()
+    assert hass.states.get(CLIMATE).attributes["preset_mode"] == preset
+    assert saved.attributes["fan_mode"] is None
+    assert saved.attributes["current_fan_speed"] == 9
+    assert "9" not in saved.attributes["fan_modes"]
+    assert all(key != p.SPEED for key, _ in cloud.sent)
+
+
+@pytest.mark.parametrize("mode", [0, 5])
+async def test_zero_speed_clears_readout(hass, loaded59, mode):
+    _, ch = loaded59
+    ch["cloud"].push({p.MODE: mode, p.SPEED: 0})
     await hass.async_block_till_done()
     assert hass.states.get(CLIMATE).attributes["fan_mode"] is None
+    assert hass.states.get(CLIMATE).attributes["current_fan_speed"] is None
 
 
 async def test_purifier_sensors(hass, loaded59):

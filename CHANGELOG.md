@@ -11,8 +11,8 @@
 - New: **Damper position** binary sensor (ASP-200S), open or closed in every mode; the damper switch
   stays available in manual only.
 - New: **Reset filter** / **Reset pre-filter** buttons (ASP-200S), as in the Hommyn app.
-- The ASP-200S current fan speed shows 9 as well: auto and turbo run on it (it is still not a
-  selectable speed).
+- The read-only `current_fan_speed` climate attribute includes turbo speed 8 on ASP-100 and
+  speed 9 in auto and turbo on ASP-200S. Scenes only replay selectable fan speeds.
 - Entity icons (`icons.json`): presets, fan speeds, switches and sensors.
 
 ## 0.2.0

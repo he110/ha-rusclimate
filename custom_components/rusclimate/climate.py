@@ -108,11 +108,17 @@ class BreezerClimate(RusclimateEntity, ClimateEntity, RestoreEntity):
 
     @property
     def fan_mode(self) -> str | None:
-        # The speed the device reports, speed_max + 1 included: turbo runs on it, and the ASP-200S's
-        # auto picks it too (seen live: mode 2, speed 9, turbo false). Not in fan_modes: whether manual
-        # accepts it is unproven. Ventilation and off report 0: no speed.
+        # HA replays fan_mode when restoring scenes, so it must be selectable.
         speed = self.state_data.get(p.SPEED)
-        return str(speed) if speed is not None and p.SPEED_MIN <= speed <= self._speed_max + 1 else None
+        return str(speed) if speed is not None and p.SPEED_MIN <= speed <= self._speed_max else None
+
+    @property
+    def extra_state_attributes(self) -> dict[str, int | None]:
+        # Turbo and ASP-200S auto can run one step above the manual range.
+        speed = self.state_data.get(p.SPEED)
+        if speed is not None and not p.SPEED_MIN <= speed <= self._speed_max + 1:
+            speed = None
+        return {"current_fan_speed": speed}
 
     @property
     def current_temperature(self) -> float | None:
